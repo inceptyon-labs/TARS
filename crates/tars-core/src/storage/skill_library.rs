@@ -7,7 +7,7 @@
 //! (skill × agent × scope) target. A deployment row's presence is the
 //! "on" state; its absence is "off".
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -62,10 +62,19 @@ pub struct SkillDeploymentInput {
     pub sha256: Option<String>,
 }
 
+/// Parses RFC 3339, falling back to the `datetime('now')` format
+/// (`YYYY-MM-DD HH:MM:SS`, UTC) for rows written by hand with `sqlite3`.
 fn parse_datetime(value: &str) -> Result<DateTime<Utc>, DatabaseError> {
     DateTime::parse_from_rfc3339(value)
         .map(|dt| dt.with_timezone(&Utc))
-        .map_err(|e| DatabaseError::Migration(format!("Bad skill library timestamp: {e}")))
+        .or_else(|e| {
+            NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S%.f")
+                .map(|naive| naive.and_utc())
+                .map_err(|_| e)
+        })
+        .map_err(|e| {
+            DatabaseError::Migration(format!("Bad skill library timestamp {value:?}: {e}"))
+        })
 }
 
 fn row_to_source(row: &rusqlite::Row<'_>) -> Result<SkillSource, rusqlite::Error> {
@@ -363,6 +372,19 @@ mod tests {
         assert_eq!(store.list().unwrap().len(), 1);
         assert!(store.delete(src.id).unwrap());
         assert!(store.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn source_tolerates_sqlite_datetime_format() {
+        let conn = conn();
+        conn.execute(
+            "INSERT INTO skill_sources (path, created_at, updated_at)
+             VALUES ('/lib', '2026-09-06 13:27:58', datetime('now'))",
+            [],
+        )
+        .unwrap();
+        let src = SkillSourceStore::new(&conn).list().unwrap().remove(0);
+        assert_eq!(src.created_at.to_rfc3339(), "2026-09-06T13:27:58+00:00");
     }
 
     #[test]
