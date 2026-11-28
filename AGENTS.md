@@ -10,6 +10,9 @@ hooks, MCP servers, plugins, profiles). See README for features and usage.
 - Debug builds (dev, `cargo test`) use `~/.tars-dev/` instead of `~/.tars/`
   (`tars_core::util::DATA_DIR_NAME`); never hardcode `.tars`.
 - Rust workspace: `cargo build`, `cargo test`, `cargo run -p tars-cli -- scan`.
+- `tars env check|plan|import|verify|quarantine|uranus-import` (tars-cli) replaced
+  `~/bin/env2op`; logic in `tars_core::onepassword::{dotenv,import}`. Tests
+  that need the real vault are `#[ignore]`d: `cargo test -- --ignored real_`.
 - Frontend tests: `bun run test:run` (Vitest + React Testing Library,
   `*.test.ts(x)`), e2e `bun run test:e2e` (Playwright).
 - Coverage: `bun run test:coverage` (v8). There is no cargo tarpaulin setup.

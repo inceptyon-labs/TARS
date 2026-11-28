@@ -17,6 +17,7 @@
 
 use super::dotenv::{self, Pairs};
 use super::manifest::{load_uranus, save_uranus, Manifest, ProviderEntry, UranusEntry};
+use super::template;
 use super::{slug, FullItem, Op, OpError, SecretBytes, SecretValue, TITLE_SEPARATOR, VAULT};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -168,8 +169,16 @@ pub fn entry_for_rel(rel: &str, dev_root: &Path, keep: bool) -> Result<EnvEntry,
     let (repo, sub) = rel
         .split_once('/')
         .ok_or_else(|| format!("{rel}: expected <repo>/<path>"))?;
-    if repo.is_empty() || sub.is_empty() || rel.split('/').any(|c| c == "..") {
-        return Err(format!("{rel}: expected <repo>/<path>"));
+    let normal = |p: &str| {
+        !p.is_empty()
+            && Path::new(p)
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+    };
+    if !normal(repo) || !normal(sub) || repo.contains('/') {
+        return Err(format!(
+            "{rel}: expected <repo>/<relative path> inside the dev root"
+        ));
     }
     Ok(EnvEntry {
         repo: repo.to_string(),
@@ -282,6 +291,9 @@ pub struct PlannedProject {
     pub sections: Vec<PlannedSection>,
     pub files: Vec<String>,
     pub common: BTreeSet<String>,
+    /// File (relative to the repo) -> its section id. Usually
+    /// `slug(file)`, with a suffix when two paths slug the same.
+    section_ids: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -332,7 +344,10 @@ impl ImportPlan {
         let sid = if pr.common.contains(key) {
             "common".to_string()
         } else {
-            slug(&file.entry.sub)
+            pr.section_ids
+                .get(&file.entry.sub)
+                .cloned()
+                .unwrap_or_else(|| slug(&file.entry.sub))
         };
         format!(
             "op://{vault}/{}/{sid}/{key}",
@@ -419,6 +434,11 @@ pub fn build_plan(
         }
     }
     let mut providers = Vec::new();
+    let mut taken: BTreeSet<String> = manifest
+        .providers
+        .values()
+        .map(|e| e.title.clone())
+        .collect();
     for ((name, label), mut group) in by_label {
         group.sort_by_key(|(_, uses)| {
             (
@@ -428,14 +448,31 @@ pub fn build_plan(
         });
         for (i, (h, uses)) in group.iter().enumerate() {
             let repos = distinct_repos(&plan.files, uses);
-            let title = if i == 0 {
-                format!("{name}{TITLE_SEPARATOR}{label}")
-            } else if label == "main" {
+            let specific = if label == "main" {
                 format!("{name}{TITLE_SEPARATOR}{}", repos.join(", "))
             } else {
                 format!("{name}{TITLE_SEPARATOR}{label} ({})", repos.join(", "))
             };
+            let mut title = if i == 0 {
+                format!("{name}{TITLE_SEPARATOR}{label}")
+            } else {
+                specific.clone()
+            };
+            // A title an earlier import gave another value: use the
+            // repo-specific one (then a counter) so incremental imports work.
             let known = manifest.provider_by_hash(h);
+            if known.is_none() {
+                if taken.contains(&title) {
+                    title = specific;
+                }
+                let base = title.clone();
+                let mut n = 2;
+                while taken.contains(&title) {
+                    title = format!("{base} {n}");
+                    n += 1;
+                }
+                taken.insert(title.clone());
+            }
             providers.push(PlannedProvider {
                 hash: h.clone(),
                 name: name.to_string(),
@@ -500,6 +537,17 @@ pub fn build_plan(
             .filter(|(k, n)| **n > 1 && seen[*k].len() == 1)
             .map(|(k, _)| (*k).to_string())
             .collect();
+        let mut section_ids: BTreeMap<String, String> = BTreeMap::new();
+        for f in &files {
+            let base = slug(&f.entry.sub);
+            let mut sid = base.clone();
+            let mut n = 2;
+            while sid == "common" || section_ids.values().any(|v| *v == sid) {
+                sid = format!("{base}_{n}");
+                n += 1;
+            }
+            section_ids.insert(f.entry.sub.clone(), sid);
+        }
         let mut sections: Vec<PlannedSection> = Vec::new();
         if !common.is_empty() {
             sections.push(PlannedSection {
@@ -512,7 +560,7 @@ pub fn build_plan(
             let sid = if common.contains(k) {
                 "common".to_string()
             } else {
-                slug(&f.entry.sub)
+                section_ids[&f.entry.sub].clone()
             };
             let idx = if let Some(i) = sections.iter().position(|s| s.id == sid) {
                 i
@@ -536,6 +584,7 @@ pub fn build_plan(
                 repo,
                 sections,
                 common,
+                section_ids,
             });
         }
     }
@@ -701,6 +750,28 @@ pub fn apply(
         log(line.clone());
         report.log.push(line);
     };
+    if !cfg!(unix) {
+        return Err(
+            "tars env import verifies templates with env(1), which needs macOS or Linux"
+                .to_string(),
+        );
+    }
+    let loader: Vec<String> = plan
+        .files
+        .iter()
+        .flat_map(|f| {
+            f.pairs
+                .iter()
+                .filter(|(k, _)| is_loader_variable(k))
+                .map(move |(k, _)| format!("{} {k}", f.entry.label()))
+        })
+        .collect();
+    if !loader.is_empty() {
+        return Err(format!(
+            "refusing to import dynamic-loader variables (verification would load them): {}",
+            loader.join(", ")
+        ));
+    }
     if !plan.refused.is_empty() && !opts.skip_refused {
         return Err(
             "some files were refused (see the plan); fix them, drop them, or skip refused files"
@@ -896,9 +967,20 @@ pub fn apply(
             );
             lines.push("CLOUDFLARE_INCLUDE_PROCESS_ENV=true".to_string());
         }
+        let previous = std::fs::read(&tpl).ok();
         std::fs::write(&tpl, lines.join("\n") + "\n")
             .map_err(|e| format!("Failed to write {}: {e}", tpl.display()))?;
-        let n = verify(op, &f.pairs, &tpl, &f.entry.label())?;
+        let n = match verify(op, &f.pairs, &tpl, &f.entry.label()) {
+            Ok(n) => n,
+            Err(e) => {
+                // Leave the repo as it was, so the import can simply be rerun.
+                let _ = match previous {
+                    Some(old) => std::fs::write(&tpl, old),
+                    None => std::fs::remove_file(&tpl),
+                };
+                return Err(e);
+            }
+        };
         say(
             format!("verified {n:>2} keys  {} -> {tpl_name}", f.entry.label()),
             &mut report,
@@ -920,9 +1002,26 @@ pub fn apply(
     Ok(report)
 }
 
+/// Variables that make the dynamic loader run code in any child process
+/// (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, ...). Never imported or passed to
+/// the verifier.
+pub fn is_loader_variable(key: &str) -> bool {
+    key.starts_with("LD_") || key.starts_with("DYLD_")
+}
+
 /// Resolve `template` through `op run` and compare every key with `pairs`
 /// by hash. Returns the number of keys checked.
 pub fn verify(op: &Op, pairs: &Pairs, template: &Path, label: &str) -> Result<usize, String> {
+    let lines = template::parse(&std::fs::read_to_string(template).map_err(|e| e.to_string())?);
+    if let Some(k) = lines
+        .iter()
+        .filter_map(template::TemplateLine::key)
+        .find(|k| is_loader_variable(k))
+    {
+        return Err(format!(
+            "{label}: the template sets {k}; refusing to run a process under it"
+        ));
+    }
     let keys: Vec<String> = pairs.iter().map(|(k, _)| k.clone()).collect();
     let got = op
         .template_hashes(template, &keys)
@@ -1351,6 +1450,8 @@ mod tests {
             PathBuf::from("/d/gch/apps/api/dev.vars.op")
         );
         assert!(entry_for_rel("gch/../x/.env", Path::new("/d"), false).is_err());
+        assert!(entry_for_rel("gch//tmp/x/.env", Path::new("/d"), false).is_err());
+        assert!(is_loader_variable("LD_PRELOAD") && is_loader_variable("DYLD_INSERT_LIBRARIES"));
     }
 
     #[test]
@@ -1413,6 +1514,51 @@ mod tests {
         for v in ["sk-a", "sk-b", "sk-o", "postgres://x", "jwt-shared-9"] {
             assert!(!summary.contains(v), "summary leaks {v}");
         }
+    }
+
+    #[test]
+    fn plan_avoids_taken_titles_and_colliding_sections() {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "delta/apps/a/.env",
+            "OPENAI_API_KEY=sk-new\nK=one\n",
+        );
+        write(dir.path(), "delta/apps_a/.env", "K=two\n");
+        let entries = ["delta/apps/a/.env", "delta/apps_a/.env"]
+            .iter()
+            .map(|r| entry_for_rel(r, dir.path(), false).unwrap())
+            .collect();
+        let mut manifest = Manifest::default();
+        manifest.providers.insert(
+            "otherhash".into(),
+            ProviderEntry {
+                id: "x".into(),
+                title: "OpenAI · main".into(),
+                vault: "Dev".into(),
+            },
+        );
+        let plan = build_plan(entries, &manifest, None);
+        assert_eq!(
+            plan.providers[0].title, "OpenAI · delta",
+            "main is taken by another value"
+        );
+        let pr = &plan.projects[0];
+        let ids: BTreeSet<&str> = pr.sections.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["apps_a_env", "apps_a_env_2"].into_iter().collect());
+        let refs: Vec<String> = plan
+            .files
+            .iter()
+            .map(|f| {
+                plan.reference_for(
+                    f,
+                    "K",
+                    &f.pairs.iter().find(|(k, _)| k == "K").unwrap().1,
+                    "Dev",
+                )
+            })
+            .collect();
+        assert_ne!(refs[0], refs[1], "each file keeps its own value");
     }
 
     #[test]

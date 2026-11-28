@@ -195,6 +195,7 @@ TARS stores no secrets of its own. Everything lives in 1Password (vault `Dev`, i
 - **Uranus services** - Edit a service's `.env` document and run `deploy --up <name>` with live output
 - **Developer credentials** - `.p8` keys, service-account JSON and keystores as 1Password Documents
 - **Move to 1Password** - Settings moves secrets from TARS's old encrypted store, verifies each by hash, then clears the ciphertext
+- **Import .env files** - The Environment panel (or `tars env import`) moves a repo's `.env` / `.dev.vars` files into 1Password: provider keys become shared API Credentials, the rest a Secure Note per repo, then it writes `env.op`-style templates, verifies each through `op run` by hash, and can quarantine the originals to `~/.secrets-quarantine`. Same layout and `~/.config/env2op/` state as the old `env2op` script
 - **Values stay put** - Lists never carry values; reveal and copy are explicit and per item. 1Password locked means a locked state, never a local fallback
 
 ### UI Features

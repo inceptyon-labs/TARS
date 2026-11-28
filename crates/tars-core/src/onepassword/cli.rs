@@ -462,9 +462,16 @@ impl Op {
         let env_file = format!("--env-file={}", template.display());
         let out = gated(|| {
             let mut cmd = self.command();
-            // Inherited values for these keys would mask a broken template.
+            // Inherited values for these keys would mask a broken template;
+            // loader variables from the parent never reach the child.
             for k in keys {
                 cmd.env_remove(k);
+            }
+            for (k, _) in std::env::vars_os() {
+                let k = k.to_string_lossy();
+                if k.starts_with("LD_") || k.starts_with("DYLD_") {
+                    cmd.env_remove(k.as_ref());
+                }
             }
             cmd.args(["run", &env_file, "--no-masking", "--", "/usr/bin/env", "-0"])
                 .stdin(Stdio::null())
