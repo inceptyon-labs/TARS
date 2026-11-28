@@ -75,24 +75,24 @@ impl DeveloperCredentialInputPayload {
         }
     }
 
-    /// The secret bytes, if the payload carries any.
+    /// The secret bytes, if the payload carries any: pasted text wins,
+    /// otherwise the picked file (read here, never sent to the webview).
     fn secret_bytes(&self) -> Result<Option<SecretBytes>, String> {
-        if let Some(path) = self.source_path.as_deref().filter(|p| !p.trim().is_empty()) {
-            let path = PathBuf::from(path);
-            let meta = std::fs::metadata(&path)
-                .map_err(|e| format!("Failed to read credential file: {e}"))?;
-            if !meta.is_file() || meta.len() > 1024 * 1024 {
-                return Err("Credential file must be a regular file under 1 MB".to_string());
-            }
-            return std::fs::read(&path)
-                .map(|b| Some(SecretBytes::new(b)))
-                .map_err(|e| format!("Failed to read credential file: {e}"));
+        if let Some(text) = self.secret.as_deref().filter(|s| !s.trim().is_empty()) {
+            return Ok(Some(SecretBytes::new(text.as_bytes().to_vec())));
         }
-        Ok(self
-            .secret
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .map(|s| SecretBytes::new(s.as_bytes().to_vec())))
+        let Some(path) = self.source_path.as_deref().filter(|p| !p.trim().is_empty()) else {
+            return Ok(None);
+        };
+        let path = PathBuf::from(path);
+        let meta =
+            std::fs::metadata(&path).map_err(|e| format!("Failed to read credential file: {e}"))?;
+        if !meta.is_file() || meta.len() > 1024 * 1024 {
+            return Err("Credential file must be a regular file under 1 MB".to_string());
+        }
+        std::fs::read(&path)
+            .map(|b| Some(SecretBytes::new(b)))
+            .map_err(|e| format!("Failed to read credential file: {e}"))
     }
 }
 

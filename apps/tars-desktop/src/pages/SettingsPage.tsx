@@ -12,6 +12,7 @@ import {
   Upload,
   RefreshCw,
   Trash2,
+  KeyRound,
 } from 'lucide-react';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -22,11 +23,16 @@ import { toast } from 'sonner';
 import { cn } from '../lib/utils';
 import { useUIStore, type Theme } from '../stores/ui-store';
 import { SupportButton } from '../components/SupportButton';
+import { Button } from '../components/ui/button';
 import {
   createLocalAppDataBackup,
   createPortableAppDataBackup,
   deleteAppDataBackup,
+  deleteLegacyMasterKey,
   getAppDataBackupDir,
+  legacySecretsStatus,
+  migrateSecretsTo1Password,
+  type MigrationReport,
   getTarsVersion,
   getPlatformInfo,
   listAppDataBackups,
@@ -40,6 +46,35 @@ export function SettingsPage() {
   const setTheme = useUIStore((state) => state.setTheme);
   const [portablePassphrase, setPortablePassphrase] = useState('');
   const [restorePassphrase, setRestorePassphrase] = useState('');
+  const [migrationReport, setMigrationReport] = useState<MigrationReport | null>(null);
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState(false);
+
+  const { data: legacy, refetch: refetchLegacy } = useQuery({
+    queryKey: ['legacy-secrets-status'],
+    queryFn: legacySecretsStatus,
+  });
+  const legacyTotal = legacy
+    ? legacy.api_keys + legacy.project_secrets + legacy.developer_credentials
+    : null;
+
+  const migrateMutation = useMutation({
+    mutationFn: migrateSecretsTo1Password,
+    onSuccess: (report) => {
+      setMigrationReport(report);
+      void refetchLegacy();
+      queryClient.invalidateQueries();
+    },
+    onError: (err) => toast.error(`Migration failed: ${err}`),
+  });
+
+  const deleteKeyMutation = useMutation({
+    mutationFn: deleteLegacyMasterKey,
+    onSuccess: (deleted) => {
+      setConfirmDeleteKey(false);
+      toast.success(deleted ? 'Old keychain key deleted' : 'No old keychain key was found');
+    },
+    onError: (err) => toast.error(`Failed to delete key: ${err}`),
+  });
 
   const { data: appVersion } = useQuery({
     queryKey: ['tars-version'],
@@ -285,6 +320,98 @@ export function SettingsPage() {
             </div>
           </section>
 
+          {/* 1Password Section */}
+          <section>
+            <h2 className="text-lg font-semibold mb-4 flex items-center gap-2">
+              <KeyRound className="h-5 w-5" />
+              1Password
+            </h2>
+            <div className="p-4 rounded-lg border border-border bg-card space-y-3">
+              {legacy && legacyTotal !== null && legacyTotal > 0 ? (
+                <>
+                  <div>
+                    <h3 className="font-medium">Move secrets to 1Password</h3>
+                    <p className="text-sm text-muted-foreground">
+                      Still in TARS&apos;s old encrypted store: {legacy.api_keys} AI keys,{' '}
+                      {legacy.project_secrets} project secrets, {legacy.developer_credentials}{' '}
+                      developer credentials. Safe to run again.
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    onClick={() => migrateMutation.mutate()}
+                    disabled={migrateMutation.isPending}
+                  >
+                    {migrateMutation.isPending ? 'Moving...' : 'Move to 1Password'}
+                  </Button>
+                </>
+              ) : legacy ? (
+                <>
+                  <p className="text-sm">All secrets are in 1Password.</p>
+                  {confirmDeleteKey ? (
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm text-muted-foreground">
+                        Delete the old keychain key?
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        onClick={() => deleteKeyMutation.mutate()}
+                        disabled={deleteKeyMutation.isPending}
+                      >
+                        Delete
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setConfirmDeleteKey(false)}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  ) : (
+                    <Button size="sm" variant="outline" onClick={() => setConfirmDeleteKey(true)}>
+                      Delete old keychain key
+                    </Button>
+                  )}
+                </>
+              ) : (
+                <p className="text-sm text-muted-foreground">Checking...</p>
+              )}
+
+              {migrationReport && (
+                <div className="border-t border-border pt-3 text-sm space-y-1">
+                  {(
+                    [
+                      ['AI keys', migrationReport.api_keys],
+                      ['Project secrets', migrationReport.project_secrets],
+                      ['Developer credentials', migrationReport.developer_credentials],
+                    ] as const
+                  ).map(([label, step]) => (
+                    <div key={label} className="flex justify-between">
+                      <span>{label}</span>
+                      <span className="text-muted-foreground">
+                        {step.created} created, {step.linked} linked, {step.cleared} cleared
+                      </span>
+                    </div>
+                  ))}
+                  <p className="text-xs text-muted-foreground">
+                    Remaining: {migrationReport.remaining.api_keys} AI keys,{' '}
+                    {migrationReport.remaining.project_secrets} project secrets,{' '}
+                    {migrationReport.remaining.developer_credentials} developer credentials
+                  </p>
+                  {migrationReport.errors.length > 0 && (
+                    <ul className="list-disc pl-4 text-xs text-destructive">
+                      {migrationReport.errors.map((e, i) => (
+                        <li key={i}>{e}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
+          </section>
+
           {/* Backup Section */}
           <section>
             <h2 className="text-lg font-semibold mb-4 flex items-center gap-2">
@@ -315,7 +442,8 @@ export function SettingsPage() {
                     <div className="min-w-0 flex-1">
                       <h3 className="font-medium">Portable Encrypted Backup</h3>
                       <p className="text-sm text-muted-foreground mb-3">
-                        Rewrap stored secrets with a passphrase for restore on another machine.
+                        Encrypt a copy of the database with a passphrase for restore on another
+                        machine. Secrets live in 1Password; backups carry only item ids.
                       </p>
                       <input
                         type="password"

@@ -35,15 +35,15 @@ struct Table {
 
 const API_KEYS: Table = Table {
     name: "api_keys",
-    cipher: "encrypted_key",
+    cipher: "legacy_ciphertext",
 };
 const PROJECT_SECRETS: Table = Table {
     name: "project_secrets",
-    cipher: "encrypted_data",
+    cipher: "legacy_ciphertext",
 };
 const DEVELOPER_CREDENTIALS: Table = Table {
     name: "developer_credentials",
-    cipher: "encrypted_secret",
+    cipher: "legacy_ciphertext",
 };
 
 fn count(conn: &Connection, t: &Table) -> Result<usize, DatabaseError> {
@@ -114,7 +114,7 @@ pub struct LegacyApiKey {
 pub fn legacy_api_keys(conn: &Connection) -> Result<Vec<LegacyApiKey>, DatabaseError> {
     let mut stmt = conn.prepare(
         "SELECT id, provider_id, label, op_item_id FROM api_keys
-         WHERE encrypted_key IS NOT NULL AND encrypted_key <> '' ORDER BY id",
+         WHERE legacy_ciphertext IS NOT NULL AND legacy_ciphertext <> '' ORDER BY id",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok(LegacyApiKey {
@@ -171,7 +171,7 @@ pub fn legacy_project_secrets(
 ) -> Result<Vec<LegacyProjectSecret>, DatabaseError> {
     let mut stmt = conn.prepare(
         "SELECT id, project_id, name, op_item_id, op_field FROM project_secrets
-         WHERE encrypted_data IS NOT NULL AND encrypted_data <> '' ORDER BY id",
+         WHERE legacy_ciphertext IS NOT NULL AND legacy_ciphertext <> '' ORDER BY id",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok(LegacyProjectSecret {
@@ -237,7 +237,7 @@ pub fn legacy_developer_credentials(
     let mut stmt = conn.prepare(
         "SELECT id, provider, credential_type, label, metadata_json, op_item_id, op_kind
          FROM developer_credentials
-         WHERE encrypted_secret IS NOT NULL AND encrypted_secret <> '' ORDER BY id",
+         WHERE legacy_ciphertext IS NOT NULL AND legacy_ciphertext <> '' ORDER BY id",
     )?;
     let rows = stmt.query_map([], |r| {
         let metadata: String = r.get(4)?;
@@ -292,7 +292,7 @@ mod tests {
         let conn = db.connection();
         let (nonce, cipher) = legacy_crypto::encrypt("sk-legacy-123").unwrap();
         conn.execute(
-            "INSERT INTO api_keys (provider_id, label, encrypted_key, nonce, created_at, updated_at)
+            "INSERT INTO api_keys (provider_id, label, legacy_ciphertext, nonce, created_at, updated_at)
              VALUES ('openai', 'work', ?1, ?2, 'now', 'now')",
             params![cipher, nonce],
         )
@@ -326,7 +326,7 @@ mod tests {
         let (nonce, cipher) =
             legacy_crypto::encrypt(r#"{"key":"k1","url":"https://u","notes":"n"}"#).unwrap();
         conn.execute(
-            "INSERT INTO project_secrets (project_id, name, encrypted_data, nonce, created_at, updated_at)
+            "INSERT INTO project_secrets (project_id, name, legacy_ciphertext, nonce, created_at, updated_at)
              VALUES ('p1', 'Stripe', ?1, ?2, 'now', 'now')",
             params![cipher, nonce],
         )

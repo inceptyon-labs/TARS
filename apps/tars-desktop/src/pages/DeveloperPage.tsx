@@ -169,8 +169,12 @@ function CredentialForm() {
   });
 
   const save = () => {
-    if (!form.label.trim() || !form.secret.trim()) {
-      toast.error('Label and secret are required');
+    if (!form.label.trim()) {
+      toast.error('Label is required');
+      return;
+    }
+    if (!form.source_path && !form.secret.trim()) {
+      toast.error('Pick a credential file or paste a secret');
       return;
     }
 
@@ -188,7 +192,8 @@ function CredentialForm() {
         ['source_path', form.source_path],
         ['credential_extension', extensionForCredentialType(form.credential_type)],
       ]),
-      secret: form.secret,
+      source_path: form.source_path || null,
+      secret: form.secret.trim() ? form.secret : null,
     });
   };
 
@@ -223,9 +228,8 @@ function CredentialForm() {
         label: prev.label || file.file_name.replace(/\.[^.]+$/, ''),
         file_name: file.file_name,
         source_path: file.path,
-        secret: file.content,
       }));
-      toast.success('Credential file loaded');
+      toast.success('Credential file selected');
     } catch (err) {
       toast.error(`Failed to load credential file: ${err}`);
     }
@@ -250,7 +254,7 @@ function CredentialForm() {
               New Credential
             </CardTitle>
             <CardDescription>
-              Reusable encrypted credentials for store and release workflows.
+              Reusable credentials for store and release workflows, stored in 1Password.
             </CardDescription>
           </div>
           <Button type="button" variant="ghost" size="sm" onClick={() => setIsOpen(false)}>
@@ -352,7 +356,11 @@ function CredentialForm() {
             className="min-h-[120px] font-mono text-xs"
             value={form.secret}
             onChange={(e) => setForm({ ...form, secret: e.target.value })}
-            placeholder="Import a credential file or paste .p8, service account JSON, token, or other credential material"
+            placeholder={
+              form.source_path
+                ? 'Optional: leave empty to store the picked file'
+                : 'Import a credential file or paste .p8, service account JSON, token, or other credential material'
+            }
           />
         </div>
 
@@ -400,7 +408,7 @@ function CredentialList({ credentials }: { credentials: DeveloperCredentialSumma
       const secret = await revealDeveloperCredential(credential.id);
       setRevealed((prev) => ({ ...prev, [credential.id]: secret }));
     } catch (err) {
-      toast.error(`Failed to decrypt credential: ${err}`);
+      toast.error(`Failed to reveal credential: ${err}`);
     }
   };
 
@@ -453,6 +461,19 @@ function CredentialList({ credentials }: { credentials: DeveloperCredentialSumma
                   <h3 className="font-medium">{credential.label}</h3>
                   <Badge variant="secondary">{providerLabel(credential.provider)}</Badge>
                   <Badge variant="outline">{credentialTypeLabel(credential.credential_type)}</Badge>
+                  {credential.legacy ? (
+                    <Badge
+                      variant="outline"
+                      className="border-amber-500/40 text-amber-500"
+                      title="Settings → Move to 1Password moves this credential into 1Password"
+                    >
+                      Not moved
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline">
+                      1Password{credential.op_kind === 'document' ? ' · Document' : ''}
+                    </Badge>
+                  )}
                 </div>
               </div>
               <div className="flex shrink-0 gap-1">
@@ -549,7 +570,9 @@ function CredentialList({ credentials }: { credentials: DeveloperCredentialSumma
             )}
             {!revealed[credential.id] && !exportedFiles[credential.id] && (
               <div className="rounded-md bg-muted/20 px-3 py-3 text-xs text-muted-foreground">
-                Secret stored encrypted. Export a working file when a command needs a path.
+                {credential.legacy
+                  ? 'Not moved to 1Password yet. Use Settings → Move to 1Password to move it.'
+                  : 'Secret stored in 1Password. Export a working file when a command needs a path.'}
               </div>
             )}
           </CardContent>

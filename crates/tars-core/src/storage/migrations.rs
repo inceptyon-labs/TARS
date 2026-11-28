@@ -537,11 +537,39 @@ fn add_column_if_missing(
     Ok(())
 }
 
+fn rename_column_if_present(
+    conn: &Connection,
+    table: &str,
+    from: &str,
+    to: &str,
+) -> Result<(), DatabaseError> {
+    let exists = conn
+        .prepare(&format!("PRAGMA table_info({table})"))?
+        .query_map([], |row| row.get::<_, String>(1))?
+        .filter_map(Result::ok)
+        .any(|name| name == from);
+    if exists {
+        conn.execute(
+            &format!("ALTER TABLE {table} RENAME COLUMN {from} TO {to}"),
+            [],
+        )?;
+    }
+    Ok(())
+}
+
 fn migrate_v13(conn: &Connection) -> Result<(), DatabaseError> {
     // 1Password becomes the secret store. Each secret table records the item
-    // that holds its value; the ciphertext columns stay until the one-time
-    // move clears them (to '', since they are NOT NULL). api_keys rows become
-    // per-item validation state, keyed by op_item_id.
+    // that holds its value; the old ciphertext column is renamed
+    // `legacy_ciphertext` and stays until the one-time move clears it (to '',
+    // since it is NOT NULL). api_keys rows become per-item validation state,
+    // keyed by op_item_id.
+    for (table, column) in [
+        ("api_keys", "encrypted_key"),
+        ("project_secrets", "encrypted_data"),
+        ("developer_credentials", "encrypted_secret"),
+    ] {
+        rename_column_if_present(conn, table, column, "legacy_ciphertext")?;
+    }
     add_column_if_missing(conn, "api_keys", "op_item_id", "TEXT")?;
     conn.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_api_keys_op_item ON api_keys(op_item_id)",
@@ -594,7 +622,7 @@ mod tests {
             "id",
             "provider_id",
             "label",
-            "encrypted_key",
+            "legacy_ciphertext",
             "nonce",
             "last_validated_at",
             "last_valid",
@@ -635,20 +663,20 @@ mod tests {
         let conn = fresh_conn();
         let now = "2026-04-17T00:00:00Z";
         conn.execute(
-            "INSERT INTO api_keys (provider_id, label, encrypted_key, nonce, created_at, updated_at)
+            "INSERT INTO api_keys (provider_id, label, legacy_ciphertext, nonce, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
             params!["openai", "work", "enc1", "nonce1", now],
         )
         .unwrap();
         let dup = conn.execute(
-            "INSERT INTO api_keys (provider_id, label, encrypted_key, nonce, created_at, updated_at)
+            "INSERT INTO api_keys (provider_id, label, legacy_ciphertext, nonce, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
             params!["openai", "work", "enc2", "nonce2", now],
         );
         assert!(dup.is_err(), "duplicate should violate UNIQUE");
         // Same label different provider is allowed
         conn.execute(
-            "INSERT INTO api_keys (provider_id, label, encrypted_key, nonce, created_at, updated_at)
+            "INSERT INTO api_keys (provider_id, label, legacy_ciphertext, nonce, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
             params!["anthropic", "work", "enc3", "nonce3", now],
         )
@@ -694,8 +722,10 @@ mod tests {
             "label",
             "tags_json",
             "metadata_json",
-            "encrypted_secret",
+            "legacy_ciphertext",
             "nonce",
+            "op_item_id",
+            "op_kind",
             "created_at",
             "updated_at",
         ] {

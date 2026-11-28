@@ -158,7 +158,7 @@ impl<'a> ApiKeyStateStore<'a> {
         if updated == 0 {
             // A state-only row: no ciphertext, label = item id (unique).
             self.conn.execute(
-                "INSERT INTO api_keys (provider_id, label, encrypted_key, nonce, op_item_id,
+                "INSERT INTO api_keys (provider_id, label, legacy_ciphertext, nonce, op_item_id,
                                        last_validated_at, last_valid, balance_json,
                                        created_at, updated_at)
                  VALUES (?1, ?2, '', '', ?2, ?3, ?4, ?5, ?3, ?3)",

@@ -737,6 +737,12 @@ export interface DeveloperCredentialSummary {
   label: string;
   tags: string[];
   metadata: Record<string, unknown>;
+  /** The 1Password item holding the secret. */
+  op_item_id: string | null;
+  /** 'document' (a 1Password Document) or 'credential' (an API Credential). */
+  op_kind: 'document' | 'credential' | null;
+  /** Still TARS ciphertext, waiting for Move to 1Password. */
+  legacy: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -747,13 +753,16 @@ export interface DeveloperCredentialInput {
   label: string;
   tags: string[];
   metadata: Record<string, unknown>;
-  secret: string;
+  /** Pasted secret text. Omit (or leave empty) to keep the current secret on update. */
+  secret?: string | null;
+  /** A credential file; the backend reads it, the webview never sees its content. */
+  source_path?: string | null;
 }
 
+/** A picked credential file: path and name only. */
 export interface DeveloperCredentialFile {
   path: string;
   file_name: string;
-  content: string;
 }
 
 export interface MaterializedCredentialFile {
@@ -935,17 +944,25 @@ export interface DeployStep {
   text: string;
 }
 
-// Project secrets types
+// Project secrets types (fields in the project's 1Password Secure Note, section `tars`)
 export interface SecretSummary {
-  id: number;
-  project_id: string;
+  /** Field id in the project's Secure Note. */
+  id: string;
   name: string;
-  created_at: string;
-  updated_at: string;
+  has_url: boolean;
+  has_notes: boolean;
+  /** op://Dev/<item>/tars/<name> */
+  reference: string;
+}
+
+export interface ProjectSecretsResponse {
+  item_id: string | null;
+  item_title: string | null;
+  secrets: SecretSummary[];
 }
 
 export interface SecretResponse {
-  id: number;
+  id: string;
   name: string;
   key: string;
   url: string;

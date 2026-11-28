@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, act } from '../test/test-utils';
-import { ApiKeyProviderCard } from './ApiKeyProviderCard';
+import { ApiKeyProviderCard, OtherServiceCard } from './ApiKeyProviderCard';
 import type { ApiKeySummary, ProviderMetadata } from '../lib/ipc';
 import { invoke } from '@tauri-apps/api/core';
 
@@ -26,9 +26,14 @@ const deepseekMeta: ProviderMetadata = {
 
 function makeKey(overrides: Partial<ApiKeySummary> = {}): ApiKeySummary {
   return {
-    id: 1,
+    id: 'item1',
     provider_id: 'openai',
+    provider_slug: 'openai',
+    provider_name: 'OpenAI',
     label: 'work',
+    title: 'OpenAI · work',
+    repos: [],
+    reference: 'op://Dev/item1/credential',
     last_validated_at: null,
     last_valid: null,
     balance: null,
@@ -59,7 +64,10 @@ describe('ApiKeyProviderCard — shell', () => {
   });
 
   it('renders each key label and never the plaintext key', () => {
-    const keys = [makeKey({ id: 1, label: 'work' }), makeKey({ id: 2, label: 'personal' })];
+    const keys = [
+      makeKey({ id: 'item1', label: 'work' }),
+      makeKey({ id: 'item2', label: 'personal' }),
+    ];
     render(<ApiKeyProviderCard provider={openaiMeta} keys={keys} onAddKey={vi.fn()} />);
     expect(screen.getByText('work')).toBeInTheDocument();
     expect(screen.getByText('personal')).toBeInTheDocument();
@@ -123,7 +131,7 @@ describe('ApiKeyProviderCard — interactions', () => {
     const { user } = renderWithUser(
       <ApiKeyProviderCard
         provider={openaiMeta}
-        keys={[makeKey({ id: 1, label: 'work' })]}
+        keys={[makeKey({ id: 'item1', label: 'work' })]}
         onAddKey={vi.fn()}
       />
     );
@@ -159,7 +167,11 @@ describe('ApiKeyProviderCard — interactions', () => {
 
     try {
       const { user } = renderWithUser(
-        <ApiKeyProviderCard provider={openaiMeta} keys={[makeKey({ id: 1 })]} onAddKey={vi.fn()} />
+        <ApiKeyProviderCard
+          provider={openaiMeta}
+          keys={[makeKey({ id: 'item1' })]}
+          onAddKey={vi.fn()}
+        />
       );
       await user.click(screen.getByRole('button', { name: /reveal key/i }));
       await waitFor(() => expect(screen.getByText('sk-autohide')).toBeInTheDocument());
@@ -186,7 +198,11 @@ describe('ApiKeyProviderCard — interactions', () => {
     });
 
     const { user, unmount } = renderWithUser(
-      <ApiKeyProviderCard provider={openaiMeta} keys={[makeKey({ id: 1 })]} onAddKey={vi.fn()} />
+      <ApiKeyProviderCard
+        provider={openaiMeta}
+        keys={[makeKey({ id: 'item1' })]}
+        onAddKey={vi.fn()}
+      />
     );
     await user.click(screen.getByRole('button', { name: /reveal key/i }));
     // Tear down before the IPC resolves.
@@ -215,7 +231,11 @@ describe('ApiKeyProviderCard — interactions', () => {
       throw new Error(`unexpected ${cmd}`);
     });
     const { user } = renderWithUser(
-      <ApiKeyProviderCard provider={openaiMeta} keys={[makeKey({ id: 1 })]} onAddKey={vi.fn()} />
+      <ApiKeyProviderCard
+        provider={openaiMeta}
+        keys={[makeKey({ id: 'item1' })]}
+        onAddKey={vi.fn()}
+      />
     );
     await user.click(screen.getByRole('button', { name: /reveal key/i }));
     await waitFor(() => expect(screen.getByText('sk-toggled')).toBeInTheDocument());
@@ -230,7 +250,11 @@ describe('ApiKeyProviderCard — interactions', () => {
     });
 
     const { user } = renderWithUser(
-      <ApiKeyProviderCard provider={openaiMeta} keys={[makeKey({ id: 1 })]} onAddKey={vi.fn()} />
+      <ApiKeyProviderCard
+        provider={openaiMeta}
+        keys={[makeKey({ id: 'item1' })]}
+        onAddKey={vi.fn()}
+      />
     );
     // userEvent.setup() installs a clipboard polyfill on `navigator.clipboard`.
     // Spy on its writeText so we can assert the component wrote the right value
@@ -244,39 +268,107 @@ describe('ApiKeyProviderCard — interactions', () => {
     }
   });
 
-  it('confirms before deleting and calls delete_api_key on confirm', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  it('confirms before archiving and calls delete_api_key on confirm', async () => {
     invokeMock.mockImplementation(async (cmd: string) => {
-      if (cmd === 'delete_api_key') return true;
+      if (cmd === 'delete_api_key') return null;
+      if (cmd === 'list_api_keys') return [];
       throw new Error(`unexpected ${cmd}`);
     });
     const { user } = renderWithUser(
       <ApiKeyProviderCard
         provider={openaiMeta}
-        keys={[makeKey({ id: 7, label: 'work' })]}
+        keys={[makeKey({ id: 'item7', label: 'work' })]}
         onAddKey={vi.fn()}
       />
     );
     await user.click(screen.getByRole('button', { name: /delete key/i }));
-    expect(confirmSpy).toHaveBeenCalled();
-    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('delete_api_key', { id: 7 }));
+    expect(screen.getByText(/1Password's Archive/)).toBeInTheDocument();
+    expect(invokeMock).not.toHaveBeenCalledWith('delete_api_key', expect.anything());
+    await user.click(screen.getByRole('button', { name: /move to archive/i }));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('delete_api_key', { id: 'item7' }));
   });
 
-  it('does NOT call delete_api_key when user cancels confirm', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(false);
+  it('does NOT call delete_api_key when user cancels the confirm', async () => {
     invokeMock.mockResolvedValue([]);
     const { user } = renderWithUser(
-      <ApiKeyProviderCard provider={openaiMeta} keys={[makeKey({ id: 7 })]} onAddKey={vi.fn()} />
+      <ApiKeyProviderCard
+        provider={openaiMeta}
+        keys={[makeKey({ id: 'item7' })]}
+        onAddKey={vi.fn()}
+      />
     );
     await user.click(screen.getByRole('button', { name: /delete key/i }));
+    await user.click(screen.getByRole('button', { name: /^cancel$/i }));
     expect(invokeMock).not.toHaveBeenCalledWith('delete_api_key', expect.anything());
+  });
+
+  it('shows affected repos, templates and Uranus services before replacing a key', async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === 'api_key_usage')
+        return {
+          repos: ['tars'],
+          templates: [
+            {
+              repo: 'tars',
+              path: '/x/env.op',
+              relative_path: 'apps/env.op',
+              variable: 'OPENAI_API_KEY',
+              field: 'credential',
+            },
+          ],
+          uranus_services: ['dashboard'],
+        };
+      if (cmd === 'rotate_api_key')
+        return { repos: ['tars'], templates: [{}], uranus_services: [] };
+      if (cmd === 'list_api_keys') return [];
+      throw new Error(`unexpected ${cmd}`);
+    });
+    const { user } = renderWithUser(
+      <ApiKeyProviderCard
+        provider={openaiMeta}
+        keys={[makeKey({ id: 'item3' })]}
+        onAddKey={vi.fn()}
+      />
+    );
+    await user.click(screen.getByRole('button', { name: /replace key/i }));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('api_key_usage', { id: 'item3' }));
+    expect(await screen.findByText(/tars\/apps\/env\.op OPENAI_API_KEY/)).toBeInTheDocument();
+    expect(screen.getByText('dashboard')).toBeInTheDocument();
+    await user.type(screen.getByLabelText(/new key/i), 'sk-new');
+    await user.click(screen.getByRole('button', { name: /^replace key$/i }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith('rotate_api_key', { id: 'item3', key: 'sk-new' })
+    );
+  });
+
+  it('shows no Validate button for keys of a provider TARS cannot validate', () => {
+    render(
+      <OtherServiceCard
+        name="Etherscan"
+        keys={[
+          makeKey({
+            id: 'e1',
+            provider_id: null,
+            provider_slug: 'etherscan',
+            provider_name: 'Etherscan',
+            repos: ['chain'],
+          }),
+        ]}
+      />
+    );
+    expect(screen.getByText('Etherscan')).toBeInTheDocument();
+    expect(screen.getByText('chain')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /validate key/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /reveal key/i })).toBeInTheDocument();
   });
 
   it('renders a valid badge when last_valid is true', () => {
     render(
       <ApiKeyProviderCard
         provider={openaiMeta}
-        keys={[makeKey({ id: 1, last_valid: true, last_validated_at: '2026-04-17T12:00:00Z' })]}
+        keys={[
+          makeKey({ id: 'item1', last_valid: true, last_validated_at: '2026-04-17T12:00:00Z' }),
+        ]}
         onAddKey={vi.fn()}
       />
     );
@@ -287,7 +379,9 @@ describe('ApiKeyProviderCard — interactions', () => {
     render(
       <ApiKeyProviderCard
         provider={openaiMeta}
-        keys={[makeKey({ id: 1, last_valid: false, last_validated_at: '2026-04-17T12:00:00Z' })]}
+        keys={[
+          makeKey({ id: 'item1', last_valid: false, last_validated_at: '2026-04-17T12:00:00Z' }),
+        ]}
         onAddKey={vi.fn()}
       />
     );
@@ -300,10 +394,16 @@ describe('ApiKeyProviderCard — interactions', () => {
       throw new Error(`unexpected ${cmd}`);
     });
     const { user } = renderWithUser(
-      <ApiKeyProviderCard provider={openaiMeta} keys={[makeKey({ id: 9 })]} onAddKey={vi.fn()} />
+      <ApiKeyProviderCard
+        provider={openaiMeta}
+        keys={[makeKey({ id: 'item9' })]}
+        onAddKey={vi.fn()}
+      />
     );
     await user.click(screen.getByRole('button', { name: /validate key/i }));
-    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('validate_api_key', { id: 9 }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith('validate_api_key', { id: 'item9' })
+    );
   });
 
   it('does not render Invalid badge for an unverifiable provider (Perplexity)', () => {
@@ -323,7 +423,7 @@ describe('ApiKeyProviderCard — interactions', () => {
         provider={perplexityMeta}
         keys={[
           makeKey({
-            id: 2,
+            id: 'item2',
             provider_id: 'perplexity',
             last_valid: null,
             last_validated_at: null,
@@ -397,7 +497,11 @@ describe('ApiKeyProviderCard — models', () => {
       throw new Error(`unexpected ${cmd}`);
     });
     const { user } = renderWithUser(
-      <ApiKeyProviderCard provider={openaiMeta} keys={[makeKey({ id: 1 })]} onAddKey={vi.fn()} />
+      <ApiKeyProviderCard
+        provider={openaiMeta}
+        keys={[makeKey({ id: 'item1' })]}
+        onAddKey={vi.fn()}
+      />
     );
     await waitFor(() => expect(listed).toBeGreaterThanOrEqual(1));
     const baseline = listed;

@@ -187,6 +187,16 @@ Navigation bookmarks for quick access to project-related resources:
 - **Automatic polling** - Checks for updates on startup and every 10 minutes
 - **Sidebar badge** - Visual indicator showing total update count
 
+### Keys and Secrets (1Password)
+TARS stores no secrets of its own. Everything lives in 1Password (vault `Dev`, in the layout `env2op` writes) and TARS is the UI over it, through the `op` CLI and the 1Password app (Touch ID on first use, no token stored).
+- **AI Keys** - Provider keys are API Credential items titled `<Provider> · <label>`. Add, replace in place, validate, list models, check balances, archive. Replacing a key shows which repos, templates and Uranus services pick it up
+- **Project secrets** - Fields in the project's Secure Note, section `tars`
+- **Env templates** - Each project's `env.op` / `dev.vars.op` / ... files: what every variable points at and whether it resolves. Edit a value, repoint a variable to another item, add or remove one, with a diff preview, backup and rollback of the template
+- **Uranus services** - Edit a service's `.env` document and run `deploy --up <name>` with live output
+- **Developer credentials** - `.p8` keys, service-account JSON and keystores as 1Password Documents
+- **Move to 1Password** - Settings moves secrets from TARS's old encrypted store, verifies each by hash, then clears the ciphertext
+- **Values stay put** - Lists never carry values; reveal and copy are explicit and per item. 1Password locked means a locked state, never a local fallback
+
 ### UI Features
 - **Theme support** - System, light, and dark modes
 - **Collapsible sidebar** - Maximize workspace when needed
@@ -200,6 +210,7 @@ Navigation bookmarks for quick access to project-related resources:
 - **Rust** 1.75+ with Cargo
 - **Bun** (or npm/yarn/pnpm)
 - **Claude Code** CLI installed
+- **1Password** app and CLI (`op`) for keys and secrets
 
 ### Build from Source
 

@@ -38,6 +38,13 @@ hooks, MCP servers, plugins, profiles). See README for features and usage.
   shapes in sync when changing commands.
 - Never execute code from scanned configs; validate paths against traversal
   and sanitize anything passed to a shell.
+- Secrets live in 1Password, reached only through `tars_core::onepassword`
+  (`op` CLI, desktop integration). Values travel as `SecretValue` /
+  `SecretBytes` / `FullItem` and go to `op` on stdin or a named pipe, never
+  argv or disk. Only `reveal_api_key`, `get_project_secret`,
+  `reveal_developer_credential` and `reveal_uranus_env` may return one;
+  `commands/response_audit.rs` enforces it. The old AES store is read only by
+  `tars_core::secrets_migration`.
 - Discovery-first, safe-by-default: scan before modifying; changes get diff
   preview, backup, and rollback.
 

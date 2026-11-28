@@ -1153,6 +1153,7 @@ import type {
   PluginAssignResult,
   SourceMode,
   ProjectMetadata,
+  ProjectSecretsResponse,
   SecretSummary,
   SecretResponse,
   SecretInput,
@@ -1229,32 +1230,39 @@ export async function fetchGithubDescription(githubUrl: string): Promise<string 
   return invoke('fetch_github_description', { githubUrl });
 }
 
-// Project secrets commands
-export async function listProjectSecrets(projectId: string): Promise<SecretSummary[]> {
+// Project secrets commands (1Password: the project's Secure Note, section `tars`)
+export async function listProjectSecrets(projectId: string): Promise<ProjectSecretsResponse> {
   return invoke('list_project_secrets', { projectId });
 }
 
-export async function getProjectSecret(projectId: string, name: string): Promise<SecretResponse> {
-  return invoke('get_project_secret', { projectId, name });
+/** Reveal one secret's values (explicit, per secret). */
+export async function getProjectSecret(
+  projectId: string,
+  secretId: string
+): Promise<SecretResponse> {
+  return invoke('get_project_secret', { projectId, secretId });
 }
 
-export async function saveProjectSecret(projectId: string, input: SecretInput): Promise<void> {
+export async function saveProjectSecret(
+  projectId: string,
+  input: SecretInput
+): Promise<SecretSummary> {
   return invoke('save_project_secret', { projectId, input });
 }
 
 export async function updateProjectSecret(
   projectId: string,
-  secretId: number,
+  secretId: string,
   input: SecretInput
-): Promise<boolean> {
+): Promise<SecretSummary> {
   return invoke('update_project_secret', { projectId, secretId, input });
 }
 
-export async function deleteProjectSecret(projectId: string, name: string): Promise<boolean> {
-  return invoke('delete_project_secret', { projectId, name });
+export async function deleteProjectSecret(projectId: string, secretId: string): Promise<boolean> {
+  return invoke('delete_project_secret', { projectId, secretId });
 }
 
-// API keys vault — shared reference store for AI provider keys
+// API keys: 1Password provider items (API Credential, tag provider:<slug>)
 export type ProviderId =
   | 'openai'
   | 'anthropic'
@@ -1278,9 +1286,21 @@ export interface ProviderMetadata {
 }
 
 export interface ApiKeySummary {
-  id: number;
-  provider_id: ProviderId;
+  /** 1Password item id. */
+  id: string;
+  /** The TARS provider (validate / models / balance) when TARS knows it; null for others. */
+  provider_id: ProviderId | null;
+  /** env2op provider slug from the item's provider: tag. */
+  provider_slug: string;
+  /** Title before " · ". */
+  provider_name: string;
+  /** Title after " · ". */
   label: string;
+  title: string;
+  /** Repos from the item's repo: tags. */
+  repos: string[];
+  /** op://Dev/<id>/credential */
+  reference: string;
   last_validated_at: string | null;
   last_valid: boolean | null;
   balance: unknown | null;
@@ -1294,13 +1314,29 @@ export interface ApiKeyInput {
   key: string;
 }
 
+/** A template line that points at a 1Password item. */
+export interface TemplateUse {
+  repo: string;
+  path: string;
+  relative_path: string;
+  variable: string;
+  field: string;
+}
+
+/** Where an item is used. */
+export interface ItemUsage {
+  repos: string[];
+  templates: TemplateUse[];
+  uranus_services: string[];
+}
+
 export interface ValidationResult {
   valid: boolean;
   message: string | null;
   /**
    * True when the provider exposes no auth-check endpoint (e.g. Perplexity):
-   * the key was stored but no remote validation ran and `last_valid` was not
-   * touched. Absent (undefined) on the wire when false.
+   * no remote validation ran and `last_valid` was not touched. Absent
+   * (undefined) on the wire when false.
    */
   unverifiable?: boolean;
 }
@@ -1309,7 +1345,8 @@ export async function listProviders(): Promise<ProviderMetadata[]> {
   return invoke('list_providers');
 }
 
-export async function addApiKey(input: ApiKeyInput): Promise<number> {
+/** Create `<Provider> · <label>` in 1Password. Refuses duplicate titles and values. */
+export async function addApiKey(input: ApiKeyInput): Promise<ApiKeySummary> {
   return invoke('add_api_key', { input });
 }
 
@@ -1317,11 +1354,22 @@ export async function listApiKeys(): Promise<ApiKeySummary[]> {
   return invoke('list_api_keys');
 }
 
-export async function deleteApiKey(id: number): Promise<boolean> {
+/** Repos, templates and Uranus services that use a key. */
+export async function apiKeyUsage(id: string): Promise<ItemUsage> {
+  return invoke('api_key_usage', { id });
+}
+
+/** Replace the key's value in place; returns where it is used. */
+export async function rotateApiKey(id: string, key: string): Promise<ItemUsage> {
+  return invoke('rotate_api_key', { id, key });
+}
+
+/** Archive the item. Fails (with the list of users) while any template or Uranus doc references it. */
+export async function deleteApiKey(id: string): Promise<void> {
   return invoke('delete_api_key', { id });
 }
 
-export async function validateApiKey(id: number): Promise<ValidationResult> {
+export async function validateApiKey(id: string): Promise<ValidationResult> {
   return invoke('validate_api_key', { id });
 }
 
@@ -1329,8 +1377,206 @@ export async function refreshModels(providerId: ProviderId): Promise<number> {
   return invoke('refresh_models', { providerId });
 }
 
-export async function revealApiKey(id: number): Promise<string> {
+/** Read the value for reveal / copy. */
+export async function revealApiKey(id: string): Promise<string> {
   return invoke('reveal_api_key', { id });
+}
+
+// 1Password status
+export type OpStatus =
+  | { state: 'unlocked' }
+  | { state: 'locked'; message: string }
+  | { state: 'unknown' }
+  | { state: 'missing' };
+
+/** Status from the last op call; never prompts. */
+export async function opStatus(): Promise<OpStatus> {
+  return invoke('op_status');
+}
+
+/** Make an authorized call (Touch ID when needed) and return the status. */
+export async function opConnect(): Promise<OpStatus> {
+  return invoke('op_connect');
+}
+
+/** Errors from op start with these prefixes. */
+export function isOpLocked(err: unknown): boolean {
+  return String(err).includes('op-locked:');
+}
+
+export function isOpMissing(err: unknown): boolean {
+  return String(err).includes('op-missing:');
+}
+
+// One-time move of TARS's own encrypted secrets into 1Password
+export interface LegacyCounts {
+  api_keys: number;
+  project_secrets: number;
+  developer_credentials: number;
+}
+
+export interface MigrationStep {
+  created: number;
+  linked: number;
+  cleared: number;
+}
+
+export interface MigrationReport {
+  api_keys: MigrationStep;
+  project_secrets: MigrationStep;
+  developer_credentials: MigrationStep;
+  /** Rows that could not be moved, by name (never value). */
+  errors: string[];
+  remaining: LegacyCounts;
+}
+
+export async function legacySecretsStatus(): Promise<LegacyCounts> {
+  return invoke('legacy_secrets_status');
+}
+
+export async function migrateSecretsTo1Password(): Promise<MigrationReport> {
+  return invoke('migrate_secrets_to_1password');
+}
+
+/** Delete the old keychain master key; refused while ciphertext remains. */
+export async function deleteLegacyMasterKey(): Promise<boolean> {
+  return invoke('delete_legacy_master_key');
+}
+
+// Project env templates (env.op, dev.vars.op, ...)
+export type EnvRowKind =
+  | 'provider_key'
+  | 'project_value'
+  | 'other_item'
+  | 'empty_literal'
+  | 'literal';
+
+export interface EnvRow {
+  line: number;
+  variable: string;
+  kind: EnvRowKind;
+  literal: string | null;
+  reference: string | null;
+  item_id: string | null;
+  item_title: string | null;
+  /** [section/]field */
+  field: string | null;
+  /** Whether the reference resolves (null for literals). */
+  resolves: boolean | null;
+  problem: string | null;
+}
+
+export interface EnvTemplate {
+  path: string;
+  relative_path: string;
+  run_command: string;
+  rows: EnvRow[];
+}
+
+export interface ProjectEnv {
+  repo: string;
+  project_path: string;
+  project_item_id: string | null;
+  templates: EnvTemplate[];
+}
+
+/** One edit to a template (`template` is relative to the project). */
+export type EnvChange =
+  | { action: 'edit_value'; template: string; variable: string; value: string }
+  | { action: 'repoint'; template: string; variable: string; item_id: string; field: string }
+  | { action: 'add_variable'; template: string; variable: string; value: string }
+  | { action: 'remove_variable'; template: string; variable: string };
+
+export interface EnvPreview {
+  relative_path: string;
+  /** Unified diff ('+', '-', ' ' prefixed lines); empty when the template doesn't change. */
+  diff: string;
+  vault_changes: string[];
+  affected: string[];
+}
+
+export interface EnvApplyResult {
+  preview: EnvPreview;
+  /** Undo with rollback(backup_id, project_path). */
+  backup_id: string | null;
+  warnings: string[];
+}
+
+export interface RepointTarget {
+  id: string;
+  title: string;
+  category: string;
+}
+
+export async function getProjectEnv(projectId: string): Promise<ProjectEnv> {
+  return invoke('project_env', { projectId });
+}
+
+export async function previewProjectEnvChange(
+  projectId: string,
+  change: EnvChange
+): Promise<EnvPreview> {
+  return invoke('preview_project_env_change', { projectId, change });
+}
+
+export async function applyProjectEnvChange(
+  projectId: string,
+  change: EnvChange
+): Promise<EnvApplyResult> {
+  return invoke('apply_project_env_change', { projectId, change });
+}
+
+export async function listRepointTargets(): Promise<RepointTarget[]> {
+  return invoke('list_repoint_targets');
+}
+
+// Uranus services (box .env as a 1Password Document)
+export interface UranusService {
+  name: string;
+  doc_id: string;
+  title: string;
+  updated_at: string | null;
+  imported: string;
+}
+
+export interface ReferencedItem {
+  id: string;
+  title: string | null;
+}
+
+export interface DeployResult {
+  success: boolean;
+  exit_code: number | null;
+}
+
+/** Payload of the 'uranus-deploy' event. */
+export interface DeployLine {
+  name: string;
+  stream: 'stdout' | 'stderr';
+  line: string;
+}
+
+export async function listUranusServices(): Promise<UranusService[]> {
+  return invoke('list_uranus_services');
+}
+
+/** Service name -> provider items its document references. Reads changed documents. */
+export async function uranusReferences(): Promise<Record<string, ReferencedItem[]>> {
+  return invoke('uranus_references');
+}
+
+/** The document's text (values visible). */
+export async function revealUranusEnv(name: string): Promise<string> {
+  return invoke('reveal_uranus_env', { name });
+}
+
+export async function saveUranusEnv(name: string, content: string): Promise<void> {
+  return invoke('save_uranus_env', { name, content });
+}
+
+/** Runs `deploy --up <name>`; output arrives as 'uranus-deploy' events. */
+export async function deployUranusEnv(name: string): Promise<DeployResult> {
+  return invoke('deploy_uranus_env', { name });
 }
 
 export interface CachedModel {

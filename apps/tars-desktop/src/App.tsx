@@ -57,6 +57,9 @@ const GalleryPage = lazy(() =>
 const ApiKeysPage = lazy(() =>
   import('./pages/ApiKeysPage').then((m) => ({ default: m.ApiKeysPage }))
 );
+const UranusPage = lazy(() =>
+  import('./pages/UranusPage').then((m) => ({ default: m.UranusPage }))
+);
 const DeveloperPage = lazy(() =>
   import('./pages/DeveloperPage').then((m) => ({ default: m.DeveloperPage }))
 );
@@ -257,6 +260,14 @@ function App() {
                 element={
                   <Suspense fallback={<PageLoader />}>
                     <ApiKeysPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="uranus"
+                element={
+                  <Suspense fallback={<PageLoader />}>
+                    <UranusPage />
                   </Suspense>
                 }
               />

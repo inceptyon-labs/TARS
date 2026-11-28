@@ -80,6 +80,7 @@ import { ToolPermissionsEditor } from './ToolPermissionsEditor';
 import { ProjectNotes } from './ProjectNotes';
 import { ProjectMetadataPanel } from './ProjectMetadataPanel';
 import { ProjectSecretsPanel } from './ProjectSecretsPanel';
+import { ProjectEnvPanel } from './ProjectEnvPanel';
 import type { ToolRef } from '../lib/types';
 
 const CLAUDE_CONTEXT_LIMIT = 200000;
@@ -601,6 +602,7 @@ export function ProjectOverview({
 
         {/* Secrets - encrypted key-value store */}
         {projectTools?.project_id && <ProjectSecretsPanel projectId={projectTools.project_id} />}
+        {projectTools?.project_id && <ProjectEnvPanel projectId={projectTools.project_id} />}
 
         {/* Project Statistics */}
         <ProjectStatsPanel projectPath={projectPath} />

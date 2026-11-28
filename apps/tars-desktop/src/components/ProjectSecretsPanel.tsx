@@ -22,7 +22,8 @@ import {
   updateProjectSecret,
   deleteProjectSecret,
 } from '../lib/ipc';
-import type { SecretResponse, SecretInput } from '../lib/types';
+import type { SecretResponse, SecretInput, SecretSummary } from '../lib/types';
+import { OnePasswordErrorState } from './OnePasswordStatus';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
@@ -133,7 +134,7 @@ function SecretRow({
   onUpdated,
 }: {
   projectId: string;
-  secret: { id: number; name: string };
+  secret: SecretSummary;
   onDeleted: () => void;
   onUpdated: () => void;
 }) {
@@ -143,9 +144,9 @@ function SecretRow({
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
   const revealMutation = useMutation({
-    mutationFn: () => getProjectSecret(projectId, secret.name),
+    mutationFn: () => getProjectSecret(projectId, secret.id),
     onSuccess: (data) => setRevealed(data),
-    onError: (err) => toast.error(`Failed to decrypt: ${err}`),
+    onError: (err) => toast.error(`Failed to reveal: ${err}`),
   });
 
   const updateMutation = useMutation({
@@ -160,7 +161,7 @@ function SecretRow({
   });
 
   const deleteMutation = useMutation({
-    mutationFn: () => deleteProjectSecret(projectId, secret.name),
+    mutationFn: () => deleteProjectSecret(projectId, secret.id),
     onSuccess: () => {
       onDeleted();
       toast.success('Secret deleted');
@@ -192,11 +193,11 @@ function SecretRow({
   const handleEdit = async () => {
     if (!revealed) {
       try {
-        const data = await getProjectSecret(projectId, secret.name);
+        const data = await getProjectSecret(projectId, secret.id);
         setRevealed(data);
         setEditing(true);
       } catch {
-        toast.error('Failed to decrypt for editing');
+        toast.error('Failed to load secret for editing');
       }
     } else {
       setEditing(true);
@@ -232,6 +233,19 @@ function SecretRow({
             <ChevronRight className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />
           )}
           <span className="text-sm font-medium truncate">{secret.name}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => copyToClipboard(secret.reference, 'reference')}
+          className="hidden sm:flex items-center gap-1 min-w-0 max-w-[40%] text-[11px] font-mono text-muted-foreground/60 hover:text-foreground"
+          title="Copy 1Password reference"
+        >
+          <span className="truncate">{secret.reference}</span>
+          {copiedField === 'reference' ? (
+            <Check className="h-3 w-3 flex-shrink-0 text-emerald-400" />
+          ) : (
+            <Copy className="h-3 w-3 flex-shrink-0" />
+          )}
         </button>
         <div className="flex items-center gap-1 flex-shrink-0">
           <Button
@@ -286,7 +300,7 @@ function SecretRow({
                   copyToClipboard(revealed.key, 'key');
                 } else {
                   try {
-                    const data = await getProjectSecret(projectId, secret.name);
+                    const data = await getProjectSecret(projectId, secret.id);
                     copyToClipboard(data.key, 'key');
                   } catch {
                     toast.error('Failed to copy');
@@ -369,18 +383,19 @@ export function ProjectSecretsPanel({ projectId }: ProjectSecretsPanelProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
 
-  const { data: secrets = [] } = useQuery({
+  const { data, error, refetch } = useQuery({
     queryKey: ['project-secrets', projectId],
     queryFn: () => listProjectSecrets(projectId),
     enabled: !!projectId && isExpanded,
   });
+  const secrets = data?.secrets ?? [];
 
   const saveMutation = useMutation({
     mutationFn: (input: SecretInput) => saveProjectSecret(projectId, input),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['project-secrets', projectId] });
       setIsAdding(false);
-      toast.success('Secret saved (encrypted)');
+      toast.success('Secret saved to 1Password');
     },
     onError: (err) => toast.error(`Failed to save: ${err}`),
   });
@@ -410,7 +425,7 @@ export function ProjectSecretsPanel({ projectId }: ProjectSecretsPanelProps) {
           )}
           <span className="flex items-center gap-1 text-xs text-emerald-400/70">
             <Shield className="h-3 w-3" />
-            AES-256 encrypted
+            1Password
           </span>
         </button>
         {isExpanded && (
@@ -428,6 +443,14 @@ export function ProjectSecretsPanel({ projectId }: ProjectSecretsPanelProps) {
 
       {isExpanded && (
         <div className="p-4 space-y-3">
+          <p className="text-xs text-muted-foreground">
+            {data?.item_id
+              ? `Stored in 1Password · ${data.item_title ?? 'Secure Note'} / tars`
+              : 'Created in 1Password on first save'}
+          </p>
+
+          {error != null && <OnePasswordErrorState error={error} onRetry={() => refetch()} />}
+
           {isAdding && (
             <SecretForm
               initial={emptyInput}
@@ -437,10 +460,10 @@ export function ProjectSecretsPanel({ projectId }: ProjectSecretsPanelProps) {
             />
           )}
 
-          {secrets.length === 0 && !isAdding && (
+          {error == null && secrets.length === 0 && !isAdding && (
             <p className="text-xs text-muted-foreground/60 italic py-2">
-              No secrets stored. Store API keys, passwords, and credentials — encrypted with
-              AES-256-GCM using a key in your OS keychain.
+              No secrets stored. Store API keys, passwords, and credentials in this project's
+              1Password note.
             </p>
           )}
 

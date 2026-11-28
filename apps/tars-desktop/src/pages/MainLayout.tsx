@@ -20,6 +20,7 @@ import {
   AppWindow,
   Boxes,
   Library,
+  Server,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useUIStore } from '../stores/ui-store';
@@ -31,6 +32,7 @@ import {
   checkTarsUpdate,
   getTarsVersion,
 } from '../lib/ipc';
+import { OnePasswordChip } from '../components/OnePasswordStatus';
 
 // Poll interval for update checks: 10 minutes
 const UPDATE_POLL_INTERVAL = 10 * 60 * 1000;
@@ -40,6 +42,7 @@ const navigation = [
   { name: 'Projects', href: '/projects', icon: FolderGit2 },
   { name: 'Developer', href: '/developer', icon: AppWindow },
   { name: 'AI Keys', href: '/api-keys', icon: Key },
+  { name: 'Uranus', href: '/uranus', icon: Server },
   { name: 'Runtimes', href: '/runtimes', icon: Boxes },
   { name: 'Inventory', href: '/inventory', icon: FileText },
   { name: 'Skill Library', href: '/skill-library', icon: Library },
@@ -456,6 +459,7 @@ export function MainLayout() {
         {/* Version */}
         <div className="p-4 flex items-center justify-between">
           <span className="tars-version-text text-[10px] font-mono">v{appVersion ?? '...'}</span>
+          <OnePasswordChip />
           <div className="flex items-center gap-1.5">
             <div className="w-1.5 h-1.5 rounded-full bg-green-500/80" />
             <span className="tars-version-text text-[10px]">Ready</span>

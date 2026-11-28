@@ -148,7 +148,7 @@ impl<'a> DeveloperStore<'a> {
         self.conn.execute(
             r"
             INSERT INTO developer_credentials
-                (provider, credential_type, label, tags_json, metadata_json, encrypted_secret, nonce,
+                (provider, credential_type, label, tags_json, metadata_json, legacy_ciphertext, nonce,
                  op_item_id, op_kind, created_at, updated_at)
             VALUES (?1, ?2, ?3, ?4, ?5, '', '', ?6, ?7, ?8, ?8)
             ",
@@ -467,7 +467,7 @@ impl<'a> DeveloperStore<'a> {
 const CREDENTIAL_COLUMNS: &str =
     "SELECT id, provider, credential_type, label, tags_json, metadata_json,
             created_at, updated_at, op_item_id, op_kind,
-            (encrypted_secret IS NOT NULL AND encrypted_secret <> '') AS legacy
+            (legacy_ciphertext IS NOT NULL AND legacy_ciphertext <> '') AS legacy
      FROM developer_credentials";
 
 fn row_to_credential_summary(row: &rusqlite::Row) -> rusqlite::Result<DeveloperCredentialSummary> {

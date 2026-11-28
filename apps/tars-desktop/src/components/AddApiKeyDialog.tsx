@@ -32,7 +32,7 @@ export function AddApiKeyDialog({ provider, onOpenChange }: AddApiKeyDialogProps
 
   const mutation = useMutation({
     mutationFn: async (input: { provider_id: string; label: string; key: string }) => {
-      const id = await addApiKey({
+      const created = await addApiKey({
         provider_id: input.provider_id as ProviderMetadata['id'],
         label: input.label,
         key: input.key,
@@ -40,11 +40,11 @@ export function AddApiKeyDialog({ provider, onOpenChange }: AddApiKeyDialogProps
       // Validation failure is non-fatal — the key is stored, the UI surfaces
       // the bad badge. Swallow the validation error so the dialog still closes.
       try {
-        await validateApiKey(id);
+        await validateApiKey(created.id);
       } catch (err) {
         toast.error(`Validation failed: ${String(err)}`);
       }
-      return id;
+      return created;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['api-keys'] });
@@ -70,6 +70,9 @@ export function AddApiKeyDialog({ provider, onOpenChange }: AddApiKeyDialogProps
           <DialogTitle>Add {provider.display_name} key</DialogTitle>
           <DialogDescription>
             Expected format: <span className="font-mono">{provider.key_format_hint}</span>
+            <br />
+            Created in 1Password (vault Dev) as "{provider.display_name} · {label.trim() || 'label'}
+            ".
           </DialogDescription>
         </DialogHeader>
 

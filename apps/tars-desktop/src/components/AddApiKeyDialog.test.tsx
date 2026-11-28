@@ -32,6 +32,13 @@ describe('AddApiKeyDialog', () => {
     expect(screen.getByText(/sk-\.\.\./)).toBeInTheDocument();
   });
 
+  it('says the item is created in 1Password as "<Provider> · <label>"', async () => {
+    const user = userEvent.setup();
+    render(<AddApiKeyDialog provider={openai} onOpenChange={vi.fn()} />);
+    await user.type(screen.getByLabelText(/label/i), 'work');
+    expect(screen.getByText(/OpenAI · work/)).toBeInTheDocument();
+  });
+
   it('disables Save until both label and key are non-empty', async () => {
     const user = userEvent.setup();
     render(<AddApiKeyDialog provider={openai} onOpenChange={vi.fn()} />);
@@ -48,7 +55,7 @@ describe('AddApiKeyDialog', () => {
 
   it('calls add_api_key then validate_api_key, then closes', async () => {
     invokeMock.mockImplementation(async (cmd: string) => {
-      if (cmd === 'add_api_key') return 42;
+      if (cmd === 'add_api_key') return { id: 'item42' };
       if (cmd === 'validate_api_key') return { valid: true, message: null };
       throw new Error(`unexpected ${cmd}`);
     });
@@ -64,7 +71,7 @@ describe('AddApiKeyDialog', () => {
       expect(invokeMock).toHaveBeenCalledWith('add_api_key', {
         input: { provider_id: 'openai', label: 'work', key: 'sk-abc' },
       });
-      expect(invokeMock).toHaveBeenCalledWith('validate_api_key', { id: 42 });
+      expect(invokeMock).toHaveBeenCalledWith('validate_api_key', { id: 'item42' });
       expect(onOpenChange).toHaveBeenCalledWith(false);
     });
   });
@@ -94,7 +101,7 @@ describe('AddApiKeyDialog', () => {
     // Add succeeded — key is stored. Validation failure is informational
     // (UI shows red badge); the dialog should not block the user.
     invokeMock.mockImplementation(async (cmd: string) => {
-      if (cmd === 'add_api_key') return 7;
+      if (cmd === 'add_api_key') return { id: 'item7' };
       if (cmd === 'validate_api_key') return { valid: false, message: 'unauthorized' };
       throw new Error(`unexpected ${cmd}`);
     });

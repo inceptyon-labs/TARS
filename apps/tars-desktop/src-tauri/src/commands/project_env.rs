@@ -760,4 +760,52 @@ mod tests {
         );
         assert_eq!(run_command("env.op", &[]), "opr <command>");
     }
+
+    /// Acceptance check against the real vault: gulfcoasthackers has seven
+    /// templates and every reference resolves. Run with
+    /// `cargo test -p tars-app -- --ignored real_gulfcoasthackers`.
+    #[test]
+    #[ignore = "needs 1Password and ~/Development/gulfcoasthackers"]
+    fn real_gulfcoasthackers_templates_resolve() {
+        let root = dirs::home_dir()
+            .unwrap()
+            .join("Development/gulfcoasthackers");
+        let op = Op::locate().unwrap();
+        let files = template::find_templates(&root, 6);
+        assert_eq!(files.len(), 7, "{files:?}");
+        let parsed: Vec<Vec<TemplateLine>> = files
+            .iter()
+            .map(|p| template::parse(&std::fs::read_to_string(p).unwrap()))
+            .collect();
+        let ids: Vec<String> = parsed
+            .iter()
+            .flatten()
+            .filter_map(TemplateLine::reference)
+            .map(|r| r.item.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let (found, missing) = op.items_meta(&ids).unwrap();
+        assert!(missing.is_empty(), "missing items: {missing:?}");
+        let items: HashMap<String, ItemMeta> =
+            found.into_iter().map(|m| (m.id.clone(), m)).collect();
+        let mut checked = 0;
+        for lines in &parsed {
+            for (i, l) in lines.iter().enumerate() {
+                if let Some(row) = row_for(i + 1, l, &op, &items) {
+                    if row.reference.is_some() {
+                        assert_eq!(
+                            row.resolves,
+                            Some(true),
+                            "{}: {:?}",
+                            row.variable,
+                            row.problem
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 20, "only {checked} references");
+    }
 }
