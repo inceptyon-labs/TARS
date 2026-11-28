@@ -21,8 +21,9 @@ import {
   saveProjectSecret,
   updateProjectSecret,
   deleteProjectSecret,
+  migrateSecretsTo1Password,
 } from '../lib/ipc';
-import type { SecretResponse, SecretInput, SecretSummary } from '../lib/types';
+import type { NoteField, SecretResponse, SecretInput, SecretSummary } from '../lib/types';
 import { OnePasswordErrorState } from './OnePasswordStatus';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -378,6 +379,84 @@ function SecretRow({
   );
 }
 
+/** A value imported from an env file: reveal and copy only. */
+function EnvFieldRow({ projectId, field }: { projectId: string; field: NoteField }) {
+  const [value, setValue] = useState<string | null>(null);
+  const [copied, setCopied] = useState<'value' | 'reference' | null>(null);
+
+  const read = async () => (await getProjectSecret(projectId, field.id)).key;
+
+  const copy = async (text: string, what: 'value' | 'reference') => {
+    await navigator.clipboard.writeText(text);
+    setCopied(what);
+    setTimeout(() => setCopied(null), 2000);
+  };
+
+  const toggle = async () => {
+    if (value !== null) {
+      setValue(null);
+      return;
+    }
+    try {
+      setValue(await read());
+    } catch (err) {
+      toast.error(`Failed to reveal: ${err}`);
+    }
+  };
+
+  return (
+    <div className="flex items-center gap-2 px-3 py-1.5">
+      <span className="w-48 flex-shrink-0 truncate font-mono text-xs" title={field.name}>
+        {field.name}
+      </span>
+      <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
+        {value ?? <span className="tracking-widest text-muted-foreground/40">••••••••</span>}
+      </span>
+      <button
+        type="button"
+        onClick={() => void copy(field.reference, 'reference')}
+        className="hidden md:flex items-center gap-1 max-w-[35%] text-[11px] font-mono text-muted-foreground/60 hover:text-foreground"
+        title="Copy 1Password reference"
+      >
+        <span className="truncate">{field.reference}</span>
+        {copied === 'reference' ? (
+          <Check className="h-3 w-3 flex-shrink-0 text-emerald-400" />
+        ) : (
+          <Copy className="h-3 w-3 flex-shrink-0" />
+        )}
+      </button>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => void toggle()}
+        className="h-6 w-6 p-0"
+        title={value !== null ? 'Hide' : 'Reveal'}
+      >
+        {value !== null ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={async () => {
+          try {
+            await copy(value ?? (await read()), 'value');
+          } catch (err) {
+            toast.error(`Failed to copy: ${err}`);
+          }
+        }}
+        className="h-6 w-6 p-0"
+        title="Copy value"
+      >
+        {copied === 'value' ? (
+          <Check className="h-3 w-3 text-emerald-400" />
+        ) : (
+          <Copy className="h-3 w-3" />
+        )}
+      </Button>
+    </div>
+  );
+}
+
 export function ProjectSecretsPanel({ projectId }: ProjectSecretsPanelProps) {
   const queryClient = useQueryClient();
   const [isExpanded, setIsExpanded] = useState(false);
@@ -389,6 +468,26 @@ export function ProjectSecretsPanel({ projectId }: ProjectSecretsPanelProps) {
     enabled: !!projectId && isExpanded,
   });
   const secrets = data?.secrets ?? [];
+  const envSections = data?.env_sections ?? [];
+  const envFieldCount = envSections.reduce((n, sec) => n + sec.fields.length, 0);
+  const legacyCount = data?.legacy_count ?? 0;
+
+  const migrate = useMutation({
+    mutationFn: migrateSecretsTo1Password,
+    onSuccess: (report) => {
+      const moved =
+        report.api_keys.cleared +
+        report.project_secrets.cleared +
+        report.developer_credentials.cleared;
+      if (report.errors.length > 0) {
+        toast.error(`Moved ${moved}; ${report.errors.length} failed: ${report.errors.join('; ')}`);
+      } else {
+        toast.success(`Moved ${moved} secrets to 1Password`);
+      }
+      void queryClient.invalidateQueries();
+    },
+    onError: (err) => toast.error(`Move to 1Password failed: ${err}`),
+  });
 
   const saveMutation = useMutation({
     mutationFn: (input: SecretInput) => saveProjectSecret(projectId, input),
@@ -418,9 +517,9 @@ export function ProjectSecretsPanel({ projectId }: ProjectSecretsPanelProps) {
           )}
           <KeyRound className="h-4 w-4 text-amber-400" />
           <span className="font-medium">Secrets</span>
-          {secrets.length > 0 && (
+          {secrets.length + envFieldCount > 0 && (
             <span className="text-xs text-muted-foreground bg-muted px-2 py-0.5 rounded-full">
-              {secrets.length}
+              {secrets.length + envFieldCount}
             </span>
           )}
           <span className="flex items-center gap-1 text-xs text-emerald-400/70">
@@ -445,9 +544,28 @@ export function ProjectSecretsPanel({ projectId }: ProjectSecretsPanelProps) {
         <div className="p-4 space-y-3">
           <p className="text-xs text-muted-foreground">
             {data?.item_id
-              ? `Stored in 1Password · ${data.item_title ?? 'Secure Note'} / tars`
+              ? `Stored in 1Password · ${data.item_title ?? 'Secure Note'}`
               : 'Created in 1Password on first save'}
           </p>
+
+          {legacyCount > 0 && (
+            <div className="flex items-center gap-3 rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2">
+              <p className="flex-1 text-xs text-amber-500">
+                {legacyCount} of this project's secrets {legacyCount === 1 ? 'is' : 'are'} still in
+                TARS's old store and not shown here. Moving runs for every secret TARS still holds,
+                checks each one in 1Password, then clears the old copy.
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 text-xs"
+                onClick={() => migrate.mutate()}
+                disabled={migrate.isPending}
+              >
+                {migrate.isPending ? 'Moving...' : 'Move to 1Password'}
+              </Button>
+            </div>
+          )}
 
           {error != null && <OnePasswordErrorState error={error} onRetry={() => refetch()} />}
 
@@ -460,12 +578,16 @@ export function ProjectSecretsPanel({ projectId }: ProjectSecretsPanelProps) {
             />
           )}
 
-          {error == null && secrets.length === 0 && !isAdding && (
-            <p className="text-xs text-muted-foreground/60 italic py-2">
-              No secrets stored. Store API keys, passwords, and credentials in this project's
-              1Password note.
-            </p>
-          )}
+          {error == null &&
+            secrets.length === 0 &&
+            envFieldCount === 0 &&
+            legacyCount === 0 &&
+            !isAdding && (
+              <p className="text-xs text-muted-foreground/60 italic py-2">
+                No secrets stored. Store API keys, passwords, and credentials in this project's
+                1Password note.
+              </p>
+            )}
 
           {secrets.map((secret) => (
             <SecretRow
@@ -476,6 +598,29 @@ export function ProjectSecretsPanel({ projectId }: ProjectSecretsPanelProps) {
               onUpdated={invalidate}
             />
           ))}
+
+          {envSections.length > 0 && (
+            <div className="space-y-2 pt-1">
+              <p className="text-xs font-medium text-muted-foreground">
+                From env files <span className="font-normal">· edit them in Environment</span>
+              </p>
+              {envSections.map((section) => (
+                <div
+                  key={section.id}
+                  className="overflow-hidden rounded-md border border-border bg-muted/10"
+                >
+                  <div className="border-b border-border/50 px-3 py-1.5 font-mono text-[11px] text-muted-foreground">
+                    {section.label}
+                  </div>
+                  <div className="divide-y divide-border/40">
+                    {section.fields.map((field) => (
+                      <EnvFieldRow key={field.id} projectId={projectId} field={field} />
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

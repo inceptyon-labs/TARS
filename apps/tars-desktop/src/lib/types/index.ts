@@ -955,10 +955,30 @@ export interface SecretSummary {
   reference: string;
 }
 
+/** A value env2op imported from one of the repo's env files. */
+export interface NoteField {
+  id: string;
+  name: string;
+  /** op://Dev/<item>/<section>/<name> */
+  reference: string;
+}
+
+export interface NoteSection {
+  id: string;
+  /** The env file it came from, e.g. apps/api/.dev.vars, or common. */
+  label: string;
+  fields: NoteField[];
+}
+
 export interface ProjectSecretsResponse {
   item_id: string | null;
   item_title: string | null;
+  /** Secrets added in TARS (section `tars`). */
   secrets: SecretSummary[];
+  /** Values imported from env files; edited from the Environment panel. */
+  env_sections: NoteSection[];
+  /** This project's secrets still in TARS's old store. */
+  legacy_count: number;
 }
 
 export interface SecretResponse {

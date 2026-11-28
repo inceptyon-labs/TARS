@@ -158,12 +158,37 @@ pub struct SecretSummaryResponse {
     pub reference: String,
 }
 
+/// A field env2op imported from one of the repo's env files.
+#[derive(Debug, Clone, Serialize)]
+pub struct NoteFieldResponse {
+    pub id: String,
+    /// The variable name.
+    pub name: String,
+    /// `op://Dev/<item>/<section>/<name>`, as the env templates use it.
+    pub reference: String,
+}
+
+/// One section of the project's Secure Note other than `tars`.
+#[derive(Debug, Clone, Serialize)]
+pub struct NoteSectionResponse {
+    pub id: String,
+    /// The env file it came from (e.g. `apps/api/.dev.vars`), or `common`.
+    pub label: String,
+    pub fields: Vec<NoteFieldResponse>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ProjectSecretsResponse {
     /// The project's Secure Note, once it exists.
     pub item_id: Option<String>,
     pub item_title: Option<String>,
+    /// Secrets added in TARS (section `tars`); editable here.
     pub secrets: Vec<SecretSummaryResponse>,
+    /// Values imported from the repo's env files; edited from the
+    /// Environment panel.
+    pub env_sections: Vec<NoteSectionResponse>,
+    /// This project's secrets still in TARS's old store (not yet moved).
+    pub legacy_count: usize,
 }
 
 /// A revealed secret. Returned only by `get_project_secret`.
@@ -213,6 +238,28 @@ fn secret_summaries(op: &Op, meta: &ItemMeta) -> Vec<SecretSummaryResponse> {
             // The field id, not the editable label, so renaming keeps it working.
             reference: format!("op://{}/{}/{SECTION_ID}/{}", op.vault(), meta.id, f.id),
         })
+        .collect()
+}
+
+fn env_sections(op: &Op, meta: &ItemMeta) -> Vec<NoteSectionResponse> {
+    meta.sections
+        .iter()
+        .filter(|sec| sec.id != SECTION_ID)
+        .map(|sec| NoteSectionResponse {
+            id: sec.id.clone(),
+            label: sec.label.clone(),
+            fields: meta
+                .fields
+                .iter()
+                .filter(|f| f.section_id() == Some(sec.id.as_str()))
+                .map(|f| NoteFieldResponse {
+                    id: f.id.clone(),
+                    name: f.label.clone(),
+                    reference: format!("op://{}/{}/{}/{}", op.vault(), meta.id, sec.id, f.label),
+                })
+                .collect(),
+        })
+        .filter(|sec| !sec.fields.is_empty())
         .collect()
 }
 
@@ -270,24 +317,33 @@ pub async fn list_project_secrets(
     state: State<'_, AppState>,
 ) -> Result<ProjectSecretsResponse, String> {
     let (repo, _) = project_repo(&state, &project_id)?;
+    let legacy_count = state.with_db(|db| {
+        tars_core::secrets_migration::legacy_project_secret_count(db.connection(), &project_id)
+            .map_err(|e| e.to_string())
+    })?;
     with_op(move |op| {
         Ok(match find_project_item(op, &repo)? {
             Some(meta) => ProjectSecretsResponse {
                 item_id: Some(meta.id.clone()),
                 item_title: Some(meta.title.clone()),
                 secrets: secret_summaries(op, &meta),
+                env_sections: env_sections(op, &meta),
+                legacy_count,
             },
             None => ProjectSecretsResponse {
                 item_id: None,
                 item_title: None,
                 secrets: Vec::new(),
+                env_sections: Vec::new(),
+                legacy_count,
             },
         })
     })
     .await
 }
 
-/// Reveal one secret: an explicit, per-secret read.
+/// Reveal one secret, or one imported env value (any field of the project's
+/// note): an explicit, per-field read.
 #[tauri::command]
 pub async fn get_project_secret(
     project_id: String,
@@ -301,7 +357,7 @@ pub async fn get_project_secret(
         let field = meta
             .fields
             .iter()
-            .find(|f| f.id == secret_id && f.section_id() == Some(SECTION_ID))
+            .find(|f| f.id == secret_id && f.section.is_some())
             .ok_or_else(|| format!("Secret not found: {secret_id}"))?;
         let empty = || SecretValue::new("");
         Ok(RevealedSecretResponse {

@@ -185,6 +185,20 @@ pub fn legacy_project_secrets(
     rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
 }
 
+/// How many of a project's secrets are still in the old store.
+pub fn legacy_project_secret_count(
+    conn: &Connection,
+    project_id: &str,
+) -> Result<usize, DatabaseError> {
+    let n: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM project_secrets
+         WHERE project_id = ?1 AND legacy_ciphertext IS NOT NULL AND legacy_ciphertext <> ''",
+        params![project_id],
+        |r| r.get(0),
+    )?;
+    Ok(usize::try_from(n).unwrap_or(0))
+}
+
 pub fn decrypt_project_secret(
     conn: &Connection,
     id: i64,
@@ -331,6 +345,8 @@ mod tests {
             params![cipher, nonce],
         )
         .unwrap();
+        assert_eq!(legacy_project_secret_count(conn, "p1").unwrap(), 1);
+        assert_eq!(legacy_project_secret_count(conn, "p2").unwrap(), 0);
         let row = &legacy_project_secrets(conn).unwrap()[0];
         let data = decrypt_project_secret(conn, row.id).unwrap();
         assert_eq!(data.key.expose(), "k1");
