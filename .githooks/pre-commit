@@ -1,6 +1,7 @@
 #!/bin/bash
 
 set -e
+"$(git rev-parse --show-toplevel)/.githooks/gitleaks-staged"
 
 # Format Rust code
 echo "Checking Rust formatting..."
