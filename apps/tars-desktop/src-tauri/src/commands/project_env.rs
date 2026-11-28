@@ -24,7 +24,7 @@ use crate::state::AppState;
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EnvRowKind {
-    /// A provider API Credential (edit through AI Keys).
+    /// A provider API Credential (edit through API Keys).
     ProviderKey,
     /// A field in a project Secure Note.
     ProjectValue,
@@ -227,7 +227,7 @@ fn row_for(
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum EnvChange {
     /// Set a project value (a field in a Secure Note). Provider keys are
-    /// rotated from AI Keys instead.
+    /// rotated from API Keys instead.
     EditValue {
         template: String,
         variable: String,
@@ -385,7 +385,7 @@ fn plan(
             let meta = op.item_meta(&r.item).map_err(|e| e.to_string())?;
             if is_provider(&meta) {
                 return Err(format!(
-                    "{variable} is the provider key \"{}\"; rotate it from AI Keys",
+                    "{variable} is the provider key \"{}\"; rotate it from API Keys",
                     meta.title
                 ));
             }

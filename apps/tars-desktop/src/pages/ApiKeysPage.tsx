@@ -48,7 +48,7 @@ export function ApiKeysPage() {
       <div className="shrink-0 border-b border-border bg-card/50 px-6 py-4">
         <h1 className="text-xl font-semibold flex items-center gap-2">
           <Key className="h-5 w-5" />
-          AI Keys
+          API Keys
         </h1>
         <p className="text-sm text-muted-foreground mt-1">
           Provider API keys, stored in 1Password (vault Dev). Values are read on demand.

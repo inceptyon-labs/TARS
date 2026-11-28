@@ -729,7 +729,9 @@ function TemplateTable({
                       </button>
                     )}
                     {row.kind === 'provider_key' && (
-                      <span className="text-[10px] text-muted-foreground">Rotate from AI Keys</span>
+                      <span className="text-[10px] text-muted-foreground">
+                        Rotate from API Keys
+                      </span>
                     )}
                     <button
                       type="button"

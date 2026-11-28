@@ -1,4 +1,4 @@
-//! AI provider keys, backed by 1Password.
+//! Provider API keys, backed by 1Password.
 //!
 //! Each key is an API Credential item in vault `Dev` in env2op's layout:
 //! titled `<Provider> · <label>`, value in field `credential`, tagged

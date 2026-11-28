@@ -767,7 +767,14 @@ export function ApiKeyProviderCard({ provider, keys, onAddKey }: ApiKeyProviderC
 export function OtherServiceCard({ name, keys }: { name: string; keys: ApiKeySummary[] }) {
   return (
     <div className="rounded-lg border border-border bg-card p-4 flex flex-col gap-4">
-      <h2 className="font-semibold truncate">{name}</h2>
+      <div className="flex items-center gap-3 min-w-0">
+        <ProviderLogo
+          providerId={keys[0]?.provider_slug ?? ''}
+          providerName={name}
+          className="h-8 w-8 shrink-0 rounded object-contain"
+        />
+        <h2 className="font-semibold truncate">{name}</h2>
+      </div>
       <ul className="space-y-2">
         {keys.map((k) => (
           <ApiKeyRow key={k.id} k={k} canValidate={false} />

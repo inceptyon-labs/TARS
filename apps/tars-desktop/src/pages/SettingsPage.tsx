@@ -332,7 +332,7 @@ export function SettingsPage() {
                   <div>
                     <h3 className="font-medium">Move secrets to 1Password</h3>
                     <p className="text-sm text-muted-foreground">
-                      Still in TARS&apos;s old encrypted store: {legacy.api_keys} AI keys,{' '}
+                      Still in TARS&apos;s old encrypted store: {legacy.api_keys} API keys,{' '}
                       {legacy.project_secrets} project secrets, {legacy.developer_credentials}{' '}
                       developer credentials. Safe to run again.
                     </p>
@@ -383,7 +383,7 @@ export function SettingsPage() {
                 <div className="border-t border-border pt-3 text-sm space-y-1">
                   {(
                     [
-                      ['AI keys', migrationReport.api_keys],
+                      ['API keys', migrationReport.api_keys],
                       ['Project secrets', migrationReport.project_secrets],
                       ['Developer credentials', migrationReport.developer_credentials],
                     ] as const
@@ -396,7 +396,7 @@ export function SettingsPage() {
                     </div>
                   ))}
                   <p className="text-xs text-muted-foreground">
-                    Remaining: {migrationReport.remaining.api_keys} AI keys,{' '}
+                    Remaining: {migrationReport.remaining.api_keys} API keys,{' '}
                     {migrationReport.remaining.project_secrets} project secrets,{' '}
                     {migrationReport.remaining.developer_credentials} developer credentials
                   </p>

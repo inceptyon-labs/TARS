@@ -41,7 +41,7 @@ const navigation = [
   { name: 'Gallery', href: '/gallery', icon: LayoutGrid },
   { name: 'Projects', href: '/projects', icon: FolderGit2 },
   { name: 'Developer', href: '/developer', icon: AppWindow },
-  { name: 'AI Keys', href: '/api-keys', icon: Key },
+  { name: 'API Keys', href: '/api-keys', icon: Key },
   { name: 'Uranus', href: '/uranus', icon: Server },
   { name: 'Runtimes', href: '/runtimes', icon: Boxes },
   { name: 'Inventory', href: '/inventory', icon: FileText },
