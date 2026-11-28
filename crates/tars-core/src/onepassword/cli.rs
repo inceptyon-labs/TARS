@@ -74,6 +74,12 @@ pub fn redact(text: &str, secrets: &[String]) -> String {
     out
 }
 
+/// Tells `op` to use the 1Password app integration without first reading the
+/// app's settings file. Under a GUI app like TARS, macOS denies that read
+/// (the file is in 1Password's group container), `op` then concludes the app
+/// isn't installed and fails with "No accounts configured".
+pub const FORCE_APP_INTEGRATION: (&str, &str) = ("OP_BIOMETRIC_UNLOCK_ENABLED", "true");
+
 /// A handle on the `op` binary.
 #[derive(Debug, Clone)]
 pub struct Op {
@@ -148,7 +154,8 @@ impl Op {
         cmd.env_remove("OP_SERVICE_ACCOUNT_TOKEN")
             .env_remove("OP_CONNECT_TOKEN")
             .env_remove("OP_CONNECT_HOST")
-            .env("OP_FORMAT", "json");
+            .env("OP_FORMAT", "json")
+            .env(FORCE_APP_INTEGRATION.0, FORCE_APP_INTEGRATION.1);
         cmd
     }
 
@@ -888,6 +895,17 @@ printf '{{"id":"abc","title":"t","fields":[{{"id":"credential","type":"CONCEALED
         );
         let err = op.edit_item("abc", &item).unwrap_err();
         assert_eq!(err, OpError::Failed("bad value <redacted>".to_string()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn op_runs_with_app_integration_forced() {
+        let dir = tempfile::tempdir().unwrap();
+        let op = fake_op(
+            dir.path(),
+            r#"printf '[{"id":"%s","title":"t"}]' "$OP_BIOMETRIC_UNLOCK_ENABLED""#,
+        );
+        assert_eq!(op.list_items(&[], &[]).unwrap()[0].id, "true");
     }
 
     #[cfg(unix)]

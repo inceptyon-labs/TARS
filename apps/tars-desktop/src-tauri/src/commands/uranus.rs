@@ -172,6 +172,11 @@ pub async fn deploy_uranus_env(app: AppHandle, name: String) -> Result<DeployRes
         let mut child = Command::new(&deploy)
             .args(["--up", &name])
             .env("PATH", path)
+            // deploy runs op itself; same macOS workaround as every op call.
+            .env(
+                tars_core::onepassword::cli::FORCE_APP_INTEGRATION.0,
+                tars_core::onepassword::cli::FORCE_APP_INTEGRATION.1,
+            )
             .env_remove("OP_SERVICE_ACCOUNT_TOKEN")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
