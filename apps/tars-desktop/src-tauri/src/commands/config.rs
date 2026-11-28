@@ -178,8 +178,7 @@ pub async fn mcp_add(
         file_path: result
             .files_modified
             .first()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default(),
+            .map_or_default(|p| p.display().to_string()),
         diff: None,
         error: result.error,
     })
@@ -227,8 +226,7 @@ pub async fn mcp_remove(
         file_path: result
             .files_modified
             .first()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default(),
+            .map_or_default(|p| p.display().to_string()),
         diff: None,
         error: result.error,
     })
@@ -350,8 +348,7 @@ pub async fn mcp_update(
         file_path: result
             .files_modified
             .first()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default(),
+            .map_or_default(|p| p.display().to_string()),
         diff: None,
         error: result.error,
     })
