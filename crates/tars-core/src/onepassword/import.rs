@@ -1013,23 +1013,42 @@ pub fn apply(
 /// the id this batch would allocate, so re-importing a file whose slug
 /// collides with another's lands in the same section.
 fn adopt_existing_sections(pr: &mut PlannedProject, existing: &[super::SectionMeta]) {
-    for (sub, sid) in &mut pr.section_ids {
-        let Some(found) = existing
+    let existing_ids: BTreeSet<&str> = existing.iter().map(|e| e.id.as_str()).collect();
+    let mut assigned: BTreeMap<String, String> = BTreeMap::new();
+    // Files the item already holds keep their section.
+    for sub in pr.section_ids.keys() {
+        if let Some(e) = existing
             .iter()
             .find(|e| e.label == *sub && e.id != "common")
-        else {
-            continue;
-        };
-        if found.id == *sid {
+        {
+            assigned.insert(sub.clone(), e.id.clone());
+        }
+    }
+    // The rest keep their planned id unless another file already has it.
+    for (sub, sid) in &pr.section_ids {
+        if assigned.contains_key(sub) {
             continue;
         }
-        for s in &mut pr.sections {
-            if s.id == *sid && s.label == *sub {
-                s.id.clone_from(&found.id);
+        let base = slug(sub);
+        let mut candidate = sid.clone();
+        let mut n = 2;
+        while candidate == "common"
+            || existing_ids.contains(candidate.as_str())
+            || assigned.values().any(|v| *v == candidate)
+        {
+            candidate = format!("{base}_{n}");
+            n += 1;
+        }
+        assigned.insert(sub.clone(), candidate);
+    }
+    for s in &mut pr.sections {
+        if s.id != "common" {
+            if let Some(new) = assigned.get(&s.label) {
+                s.id.clone_from(new);
             }
         }
-        sid.clone_from(&found.id);
     }
+    pr.section_ids = assigned;
 }
 
 /// Variables that make the dynamic loader run code in any child process
@@ -1614,6 +1633,31 @@ mod tests {
         let f = &plan.files[0];
         let r = plan.reference_for(f, "K", &f.pairs[0].1, "Dev");
         assert!(r.ends_with("/apps_a_env_2/K"), "{r}");
+    }
+
+    #[test]
+    fn adopted_sections_never_collide_with_new_files() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "delta/apps/a/.env", "K=one\n");
+        write(dir.path(), "delta/apps_a/.env", "J=old\nK=two\n");
+        let entries = ["delta/apps/a/.env", "delta/apps_a/.env"]
+            .iter()
+            .map(|r| entry_for_rel(r, dir.path(), false).unwrap())
+            .collect();
+        let mut plan = build_plan(entries, &Manifest::default(), None);
+        // An earlier import of only apps_a/.env took apps_a_env.
+        let existing = vec![super::super::SectionMeta {
+            id: "apps_a_env".into(),
+            label: "apps_a/.env".into(),
+        }];
+        adopt_existing_sections(&mut plan.projects[0], &existing);
+        let ids: BTreeMap<String, String> = plan.projects[0]
+            .sections
+            .iter()
+            .map(|s| (s.label.clone(), s.id.clone()))
+            .collect();
+        assert_eq!(ids["apps_a/.env"], "apps_a_env");
+        assert_eq!(ids["apps/a/.env"], "apps_a_env_2");
     }
 
     #[test]
