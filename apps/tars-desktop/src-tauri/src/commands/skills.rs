@@ -618,7 +618,9 @@ fn determine_skill_scope(path: &Path) -> String {
     // Get user home directory
     if let Some(home_path) = dirs::home_dir() {
         let user_skills_dir = home_path.join(".claude").join("skills");
-        let profile_root = home_path.join(".tars").join("profiles");
+        let profile_root = home_path
+            .join(tars_core::util::DATA_DIR_NAME)
+            .join("profiles");
 
         // Check if path is under user's .claude/skills directory
         if let Ok(canonical_user_skills) = user_skills_dir.canonicalize() {
@@ -664,7 +666,7 @@ fn get_skill_roots() -> Vec<PathBuf> {
         // Plugin marketplaces: ~/.claude/plugins/marketplaces/
         roots.push(claude_dir.join("plugins").join("marketplaces"));
         // Profile storage: ~/.tars/profiles/
-        roots.push(home.join(".tars").join("profiles"));
+        roots.push(home.join(tars_core::util::DATA_DIR_NAME).join("profiles"));
     }
 
     roots

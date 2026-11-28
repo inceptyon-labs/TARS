@@ -899,7 +899,7 @@ fn validate_export_path(path: &Path) -> Result<PathBuf, String> {
         home.join("Downloads"),
         home.join("Desktop"),
         home.join("Documents"),
-        home.join(".tars").join("exports"),
+        home.join(tars_core::util::DATA_DIR_NAME).join("exports"),
     ];
 
     // Normalize the path by iterating components (handles redundant separators)

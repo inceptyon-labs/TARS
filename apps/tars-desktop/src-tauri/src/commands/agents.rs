@@ -543,7 +543,9 @@ pub async fn list_disabled_agents(
 fn determine_agent_scope(path: &Path) -> String {
     if let Some(home_path) = dirs::home_dir() {
         let user_agents_dir = home_path.join(".claude").join("agents");
-        let profile_root = home_path.join(".tars").join("profiles");
+        let profile_root = home_path
+            .join(tars_core::util::DATA_DIR_NAME)
+            .join("profiles");
 
         if let Ok(canonical_user_agents) = user_agents_dir.canonicalize() {
             if let Ok(canonical_path) = path.canonicalize() {
@@ -582,7 +584,7 @@ fn get_agent_roots() -> Vec<PathBuf> {
         roots.push(claude_dir.join("agents"));
         roots.push(claude_dir.join("plugins").join("cache"));
         roots.push(claude_dir.join("plugins").join("marketplaces"));
-        roots.push(home.join(".tars").join("profiles"));
+        roots.push(home.join(tars_core::util::DATA_DIR_NAME).join("profiles"));
     }
 
     roots

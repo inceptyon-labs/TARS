@@ -396,7 +396,7 @@ pub async fn mcp_move(
 ) -> Result<McpMoveResult, String> {
     let backup_dir = dirs::home_dir().map_or_else(
         || std::env::temp_dir().join("tars").join("backups"),
-        |h| h.join(".tars").join("backups"),
+        |h| h.join(tars_core::util::DATA_DIR_NAME).join("backups"),
     );
 
     let ops = McpOps::new(project_path.map(PathBuf::from)).with_backup_dir(backup_dir);

@@ -102,13 +102,13 @@ impl Default for AppState {
 /// Get the application data directory
 ///
 /// Priority:
-/// 1. $HOME/.tars (Unix-style, most predictable)
+/// 1. $HOME/.tars (`.tars-dev` in debug builds)
 /// 2. Standard XDG data directory on Linux
 /// 3. App data directory on Windows/macOS
 fn get_data_dir() -> PathBuf {
     // Use cross-platform dirs crate for home directory
     if let Some(home) = dirs::home_dir() {
-        return home.join(".tars");
+        return home.join(tars_core::util::DATA_DIR_NAME);
     }
 
     // XDG fallback for Linux

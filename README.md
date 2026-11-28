@@ -229,6 +229,8 @@ bun install
 bun run tauri dev
 ```
 
+Debug builds keep their data in `~/.tars-dev/`, so dev runs never touch the release app's `~/.tars/`.
+
 ## Usage
 
 ### Adding Projects

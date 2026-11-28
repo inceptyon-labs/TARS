@@ -332,7 +332,9 @@ pub async fn delete_command(path: String) -> Result<(), String> {
 fn determine_command_scope(path: &Path) -> String {
     if let Some(home_path) = dirs::home_dir() {
         let user_commands_dir = home_path.join(".claude").join("commands");
-        let profile_root = home_path.join(".tars").join("profiles");
+        let profile_root = home_path
+            .join(tars_core::util::DATA_DIR_NAME)
+            .join("profiles");
 
         if let Ok(canonical_user_commands) = user_commands_dir.canonicalize() {
             if let Ok(canonical_path) = path.canonicalize() {
@@ -371,7 +373,7 @@ fn get_command_roots() -> Vec<PathBuf> {
         roots.push(claude_dir.join("commands"));
         roots.push(claude_dir.join("plugins").join("cache"));
         roots.push(claude_dir.join("plugins").join("marketplaces"));
-        roots.push(home.join(".tars").join("profiles"));
+        roots.push(home.join(tars_core::util::DATA_DIR_NAME).join("profiles"));
     }
 
     roots

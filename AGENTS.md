@@ -7,6 +7,8 @@ hooks, MCP servers, plugins, profiles). See README for features and usage.
 
 - Frontend lives in `apps/tars-desktop`: `bun install`, then
   `bun run tauri dev` / `bun run tauri build`.
+- Debug builds (dev, `cargo test`) use `~/.tars-dev/` instead of `~/.tars/`
+  (`tars_core::util::DATA_DIR_NAME`); never hardcode `.tars`.
 - Rust workspace: `cargo build`, `cargo test`, `cargo run -p tars-cli -- scan`.
 - Frontend tests: `bun run test:run` (Vitest + React Testing Library,
   `*.test.ts(x)`), e2e `bun run test:e2e` (Playwright).

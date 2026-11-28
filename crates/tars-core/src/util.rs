@@ -3,6 +3,14 @@
 use std::path::{Component, Path, PathBuf};
 use thiserror::Error;
 
+/// Name of the TARS data directory under the home directory. Debug builds get
+/// their own so `tauri dev` and test runs never touch release data.
+pub const DATA_DIR_NAME: &str = if cfg!(debug_assertions) {
+    ".tars-dev"
+} else {
+    ".tars"
+};
+
 /// Errors related to path validation
 #[derive(Error, Debug)]
 pub enum PathError {

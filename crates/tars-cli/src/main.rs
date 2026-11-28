@@ -213,7 +213,7 @@ fn main() {
 
 fn get_data_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
     let home = get_home_dir().ok_or("Cannot find home directory")?;
-    Ok(home.join(".tars"))
+    Ok(home.join(tars_core::util::DATA_DIR_NAME))
 }
 
 /// Get the user's home directory.

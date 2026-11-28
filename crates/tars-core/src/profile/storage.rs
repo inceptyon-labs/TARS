@@ -190,7 +190,7 @@ pub fn compute_profile_content_hash(profile_id: Uuid) -> Result<String, StorageE
 /// Get the base directory for all profile storage
 pub fn profiles_base_dir() -> Result<PathBuf, StorageError> {
     let home = dirs::home_dir().ok_or(StorageError::NoHomeDir)?;
-    Ok(home.join(".tars").join("profiles"))
+    Ok(home.join(crate::util::DATA_DIR_NAME).join("profiles"))
 }
 
 /// Get the directory for a specific profile's files
@@ -581,7 +581,7 @@ pub fn delete_plugin_manifest(profile_id: Uuid, plugin_id: &str) -> Result<bool,
 /// Get the base directory for project state tracking
 pub fn projects_state_dir() -> Result<PathBuf, StorageError> {
     let home = dirs::home_dir().ok_or(StorageError::NoHomeDir)?;
-    Ok(home.join(".tars").join("projects"))
+    Ok(home.join(crate::util::DATA_DIR_NAME).join("projects"))
 }
 
 /// Get the state file path for a specific project

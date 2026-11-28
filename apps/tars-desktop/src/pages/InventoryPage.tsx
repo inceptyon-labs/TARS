@@ -138,7 +138,7 @@ function supportForRuntime(
 function isProfileToolPath(path: string): boolean {
   const normalized = path.replace(/\\/g, '/').toLowerCase();
   return (
-    normalized.includes('/.tars/profiles/') ||
+    /\/\.tars(-dev)?\/profiles\//.test(normalized) ||
     normalized.includes('/.claude/plugins/marketplaces/tars-profiles/')
   );
 }
