@@ -104,6 +104,18 @@ pub async fn create_portable_app_data_backup(
     if passphrase.len() < 8 {
         return Err("Portable backup passphrase must be at least 8 characters.".to_string());
     }
+    // A portable backup restores on another machine, where secrets still in
+    // TARS's old store (encrypted with this machine's keychain key) could be
+    // neither read nor moved.
+    let legacy = state.with_db(|db| {
+        tars_core::secrets_migration::remaining(db.connection()).map_err(|e| e.to_string())
+    })?;
+    if legacy.total() > 0 {
+        return Err(format!(
+            "{} secrets are still in TARS's old store. Run Settings → Move to 1Password before a portable backup.",
+            legacy.total()
+        ));
+    }
 
     let backup_path = output_path.map_or_else(
         || {

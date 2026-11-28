@@ -154,7 +154,7 @@ pub struct SecretSummaryResponse {
     pub name: String,
     pub has_url: bool,
     pub has_notes: bool,
-    /// `op://Dev/<item>/tars/<name>`
+    /// `op://Dev/<item>/tars/<field id>`
     pub reference: String,
 }
 
@@ -210,7 +210,8 @@ fn secret_summaries(op: &Op, meta: &ItemMeta) -> Vec<SecretSummaryResponse> {
                 .fields
                 .iter()
                 .any(|c| c.id == format!("{}__notes", f.id)),
-            reference: format!("op://{}/{}/{SECTION_ID}/{}", op.vault(), meta.id, f.label),
+            // The field id, not the editable label, so renaming keeps it working.
+            reference: format!("op://{}/{}/{SECTION_ID}/{}", op.vault(), meta.id, f.id),
         })
         .collect()
 }

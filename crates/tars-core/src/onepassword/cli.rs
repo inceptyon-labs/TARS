@@ -894,10 +894,21 @@ exit 1"#,
             &["tars-selftest".to_string()],
         );
         item.push_field("credential", "credential", "CONCEALED", None, &first);
+        item.ensure_section("tars", "tars");
+        item.push_field(
+            "tars__self_test",
+            "Self Test",
+            "CONCEALED",
+            Some(("tars", "tars")),
+            &first,
+        );
         let created = op.create_item(&item).unwrap();
         let reference = format!("op://{}/{}/credential", op.vault(), created.id);
         let result = (|| {
             assert_eq!(op.read(&reference)?.sha256_hex(), first.sha256_hex());
+            // A section field resolves by its id as well as its label.
+            let by_id = format!("op://{}/{}/tars/tars__self_test", op.vault(), created.id);
+            assert_eq!(op.read(&by_id)?.sha256_hex(), first.sha256_hex());
             let mut full = op.item_full(&created.id)?;
             assert!(full.set_field_value("credential", &second));
             full.set_notes("edited through a named pipe");

@@ -232,6 +232,24 @@ pub async fn add_developer_credential(
     if meta.label.trim().is_empty() {
         return Err("Label is required".to_string());
     }
+    let duplicate = state
+        .with_db(|db| {
+            DeveloperStore::new(db.connection())
+                .list_credentials()
+                .map_err(|e| format!("Failed to list developer credentials: {e}"))
+        })?
+        .iter()
+        .any(|c| {
+            c.provider == meta.provider.trim()
+                && c.credential_type == meta.credential_type.trim()
+                && c.label == meta.label.trim()
+        });
+    if duplicate {
+        return Err(format!(
+            "A credential labelled \"{}\" already exists",
+            meta.label.trim()
+        ));
+    }
     let secret = input
         .secret_bytes()?
         .ok_or("A secret or a credential file is required")?;
@@ -247,11 +265,17 @@ pub async fn add_developer_credential(
         )
     })
     .await?;
-    state.with_db(|db| {
+    let saved = state.with_db(|db| {
         DeveloperStore::new(db.connection())
             .save_credential(&meta, &item_id, kind)
             .map_err(|e| format!("Failed to save developer credential: {e}"))
-    })
+    });
+    if saved.is_err() {
+        // Don't leave an untracked item behind.
+        let orphan = item_id.clone();
+        let _ = with_op(move |op| op.archive_item(&orphan).map_err(|e| e.to_string())).await;
+    }
+    saved
 }
 
 #[tauri::command]

@@ -15,7 +15,8 @@ use tars_core::storage::BackupStore;
 use tauri::State;
 
 use super::onepassword::{
-    check_item_id, dir_name, ensure_project_item, project_repo, scan_roots, scan_templates, with_op,
+    check_item_id, dir_name, ensure_project_item, find_project_item, project_repo, scan_roots,
+    scan_templates, with_op,
 };
 use crate::state::AppState;
 
@@ -146,7 +147,7 @@ pub async fn project_env(
         let (found, _) = op.items_meta(&ids).map_err(|e| e.to_string())?;
         let items: HashMap<String, ItemMeta> =
             found.into_iter().map(|m| (m.id.clone(), m)).collect();
-        let project_item = super::onepassword::find_project_item(op, &repo)?;
+        let project_item = find_project_item(op, &repo)?;
         let templates = parsed
             .into_iter()
             .map(|(p, lines)| {
@@ -366,6 +367,7 @@ fn plan(
     rel: &str,
     change: EnvChange,
     roots: &[(PathBuf, bool)],
+    applying: bool,
 ) -> Result<Planned, String> {
     let old = std::fs::read_to_string(path).map_err(|e| format!("Failed to read {rel}: {e}"))?;
     let mut lines = template::parse(&old);
@@ -479,7 +481,35 @@ fn plan(
                     after_write: None,
                 });
             }
-            let meta = ensure_project_item(op, repo)?;
+            // A preview never writes: without a project item yet, it shows a
+            // placeholder and says the item will be created on apply.
+            let existing = find_project_item(op, repo)?;
+            let mut vault_changes = Vec::new();
+            let meta = match existing {
+                Some(meta) => meta,
+                None if applying => ensure_project_item(op, repo)?,
+                None => {
+                    let (sid, _) = section_for(rel);
+                    let reference = OpRef::parse(&format!(
+                        "op://{}/(new item {repo})/{sid}/{variable}",
+                        op.vault()
+                    ))
+                    .ok_or("Bad reference")?;
+                    lines.push(template::reference_line(&variable, &reference));
+                    let new = template::render(&lines);
+                    return Ok(Planned {
+                        old,
+                        new,
+                        vault_changes: vec![
+                            format!("Create Secure Note \"{repo}\" in {}", op.vault()),
+                            format!("Add field {sid}/{variable} to it"),
+                        ],
+                        affected: Vec::new(),
+                        before_write: None,
+                        after_write: None,
+                    });
+                }
+            };
             let (sid, slabel) = section_for(rel);
             let field_id = format!("{sid}__{variable}");
             if meta.fields.iter().any(|f| f.id == field_id) {
@@ -495,10 +525,11 @@ fn plan(
             let new = template::render(&lines);
             let item_id = meta.id.clone();
             let value = SecretValue::new(value);
+            vault_changes.push(format!("Add field {sid}/{variable} to \"{}\"", meta.title));
             Ok(Planned {
                 old,
                 new,
-                vault_changes: vec![format!("Add field {sid}/{variable} to \"{}\"", meta.title)],
+                vault_changes,
                 affected: Vec::new(),
                 before_write: Some(Box::new(move |op: &Op| {
                     let mut item = op.item_full(&item_id).map_err(|e| e.to_string())?;
@@ -553,7 +584,9 @@ fn plan(
                             });
                             if !used {
                                 vault_changes.push(format!(
-                                    "Delete field {} from \"{}\"",
+                                    "Delete field {} from \"{}\" (no other template uses it). \
+                                     Undo restores only the template; 1Password keeps the old \
+                                     value in the item's history.",
                                     r.path(),
                                     meta.title
                                 ));
@@ -599,7 +632,7 @@ pub async fn preview_project_env_change(
     let path = template_file(&project_path, &rel)?;
     let roots = scan_roots(&state);
     with_op(move |op| {
-        let planned = plan(op, &repo, &path, &rel, change, &roots)?;
+        let planned = plan(op, &repo, &path, &rel, change, &roots, false)?;
         Ok(EnvPreview {
             relative_path: rel,
             diff: if planned.old == planned.new {
@@ -630,7 +663,7 @@ pub async fn apply_project_env_change(
     let backup_dir = state.data_dir().join("backups");
 
     let (preview, backup) = with_op(move |op| {
-        let mut planned = plan(op, &repo, &path, &rel, change, &roots)?;
+        let mut planned = plan(op, &repo, &path, &rel, change, &roots, true)?;
         let changes_template = planned.old != planned.new;
         let backup = if changes_template {
             std::fs::create_dir_all(&backup_dir)

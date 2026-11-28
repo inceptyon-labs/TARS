@@ -307,36 +307,57 @@ async fn migrate_developer_credentials(
                 continue;
             }
         };
-        let linked = row.op_item_id.clone().zip(row.op_kind.clone());
-        let r = row.clone();
-        let outcome = with_op(move |op| -> Result<(String, String, bool), String> {
-            let (item_id, kind, created) = if let Some((id, kind)) = linked {
-                (id, kind, false)
-            } else {
-                let (id, kind) = store_secret(
+        let mut linked = row.op_item_id.clone().zip(row.op_kind.clone());
+        let mut created = false;
+        if linked.is_none() {
+            // Create, then record the item at once, so a failed verification
+            // is retried against this item instead of creating another.
+            let r = row.clone();
+            let s = secret.clone();
+            match with_op(move |op| {
+                store_secret(
                     op,
                     &r.provider,
                     &r.credential_type,
                     &r.label,
                     &r.metadata,
-                    &secret,
-                )?;
-                (id, kind.to_string(), true)
-            };
-            let back = read_secret(op, &item_id, &kind)?;
-            if sha256_hex(back.expose()) != secret.sha256_hex() {
-                return Err("the value in 1Password does not match".to_string());
+                    &s,
+                )
+                .map(|(id, kind)| (id, kind.to_string()))
+            })
+            .await
+            {
+                Ok((item_id, kind)) => {
+                    state.with_db(|db| {
+                        legacy::link_developer_credential(db.connection(), row.id, &item_id, &kind)
+                            .map_err(|e| e.to_string())
+                    })?;
+                    linked = Some((item_id, kind));
+                    created = true;
+                }
+                Err(e) => {
+                    report.errors.push(format!("{name}: {e}"));
+                    continue;
+                }
             }
-            Ok((item_id, kind, created))
+        }
+        let Some((item_id, kind)) = linked else {
+            continue;
+        };
+        let verify_id = item_id.clone();
+        let verified = with_op(move |op| {
+            let back = read_secret(op, &verify_id, &kind)?;
+            if sha256_hex(back.expose()) == secret.sha256_hex() {
+                Ok(())
+            } else {
+                Err("the value in 1Password does not match".to_string())
+            }
         })
         .await;
-        match outcome {
-            Ok((item_id, kind, created)) => {
+        match verified {
+            Ok(()) => {
                 state.with_db(|db| {
-                    let conn = db.connection();
-                    legacy::link_developer_credential(conn, row.id, &item_id, &kind)
-                        .map_err(|e| e.to_string())?;
-                    legacy::clear_developer_credential_ciphertext(conn, row.id)
+                    legacy::clear_developer_credential_ciphertext(db.connection(), row.id)
                         .map_err(|e| e.to_string())
                 })?;
                 if created {
