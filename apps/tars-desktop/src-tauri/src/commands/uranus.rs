@@ -105,6 +105,78 @@ pub async fn uranus_references() -> Result<HashMap<String, Vec<ReferencedItem>>,
     .await
 }
 
+/// One variable in a service's `.env`, without its value.
+#[derive(Debug, Clone, Serialize)]
+pub struct UranusEnvVariable {
+    pub variable: String,
+    /// 1-based line in the document.
+    pub line: usize,
+    /// `reference` (a `{{ op://... }}` provider key), `value` or `empty`.
+    pub kind: &'static str,
+    pub item_id: Option<String>,
+    /// Title of the referenced item; None when it no longer exists.
+    pub item_title: Option<String>,
+}
+
+/// Variable names and kinds in `.env` text; values are not kept.
+fn parse_env_variables(text: &str) -> Vec<UranusEnvVariable> {
+    let mut rows = Vec::new();
+    for (i, raw) in text.lines().enumerate() {
+        let line = tars_core::onepassword::template::parse_line(raw);
+        let Some(variable) = line.key() else {
+            continue;
+        };
+        let value = raw.split_once('=').map_or("", |(_, v)| v.trim());
+        let item_id = super::onepassword::referenced_items(value)
+            .into_iter()
+            .next();
+        let kind = if item_id.is_some() {
+            "reference"
+        } else if value.trim_matches(|c| c == '"' || c == '\'').is_empty() {
+            "empty"
+        } else {
+            "value"
+        };
+        rows.push(UranusEnvVariable {
+            variable: variable.to_string(),
+            line: i + 1,
+            kind,
+            item_id,
+            item_title: None,
+        });
+    }
+    rows
+}
+
+/// The variables in a service's `.env` and what each one is. Reads the
+/// document in the backend and returns names only.
+#[tauri::command]
+pub async fn uranus_env_variables(name: String) -> Result<Vec<UranusEnvVariable>, String> {
+    let doc = doc_for(&name)?;
+    with_op(move |op| {
+        let bytes = op.document_get(&doc).map_err(|e| e.to_string())?;
+        let mut rows = parse_env_variables(&String::from_utf8_lossy(bytes.expose()));
+        let ids: Vec<String> = rows
+            .iter()
+            .filter_map(|r| r.item_id.clone())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if !ids.is_empty() {
+            let (found, _) = op.items_meta(&ids).map_err(|e| e.to_string())?;
+            for r in &mut rows {
+                r.item_title = r
+                    .item_id
+                    .as_ref()
+                    .and_then(|id| found.iter().find(|m| &m.id == id))
+                    .map(|m| m.title.clone());
+            }
+        }
+        Ok(rows)
+    })
+    .await
+}
+
 /// The document's text, for editing on the user's own screen. Provider keys
 /// inside it stay `{{ op://... }}` references.
 #[tauri::command]
@@ -223,4 +295,30 @@ pub async fn deploy_uranus_env(app: AppHandle, name: String) -> Result<DeployRes
     })
     .await
     .map_err(|e| format!("Task failed: {e}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn env_variables_keep_names_and_kinds_only() {
+        let rows = parse_env_variables(
+            "# box\nexport API_KEY=\"{{ op://Dev/abc123/credential }}\"\nDB=postgres://secret\nEMPTY=\nQ=''\n",
+        );
+        let got: Vec<(&str, &str, Option<&str>)> = rows
+            .iter()
+            .map(|r| (r.variable.as_str(), r.kind, r.item_id.as_deref()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("API_KEY", "reference", Some("abc123")),
+                ("DB", "value", None),
+                ("EMPTY", "empty", None),
+                ("Q", "empty", None),
+            ]
+        );
+        assert!(!serde_json::to_string(&rows).unwrap().contains("secret"));
+    }
 }

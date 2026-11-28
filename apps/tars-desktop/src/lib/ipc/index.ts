@@ -1621,6 +1621,19 @@ export async function uranusReferences(): Promise<Record<string, ReferencedItem[
   return invoke('uranus_references');
 }
 
+export interface UranusEnvVariable {
+  variable: string;
+  line: number;
+  kind: 'reference' | 'value' | 'empty';
+  item_id: string | null;
+  item_title: string | null;
+}
+
+/** The variables in a service's .env, names only. */
+export async function uranusEnvVariables(name: string): Promise<UranusEnvVariable[]> {
+  return invoke('uranus_env_variables', { name });
+}
+
 /** The document's text (values visible). */
 export async function revealUranusEnv(name: string): Promise<string> {
   return invoke('reveal_uranus_env', { name });

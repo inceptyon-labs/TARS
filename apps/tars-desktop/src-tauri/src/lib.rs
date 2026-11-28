@@ -272,6 +272,7 @@ pub fn run() {
             commands::apply_project_env_import,
             commands::list_uranus_services,
             commands::uranus_references,
+            commands::uranus_env_variables,
             commands::reveal_uranus_env,
             commands::save_uranus_env,
             commands::deploy_uranus_env,

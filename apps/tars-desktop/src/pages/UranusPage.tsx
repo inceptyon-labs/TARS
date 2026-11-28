@@ -10,6 +10,7 @@ import {
   listUranusServices,
   revealUranusEnv,
   saveUranusEnv,
+  uranusEnvVariables,
   uranusReferences,
   type DeployLine,
   type UranusService,
@@ -42,6 +43,12 @@ function EnvEditor({ service }: { service: UranusService }) {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
   }, [log]);
 
+  // Names only, shown on selection; values stay hidden until Edit .env.
+  const variables = useQuery({
+    queryKey: ['uranus-env-variables', service.name],
+    queryFn: () => uranusEnvVariables(service.name),
+  });
+
   const load = useMutation({
     mutationFn: () => revealUranusEnv(service.name),
     onSuccess: (text) => {
@@ -56,6 +63,7 @@ function EnvEditor({ service }: { service: UranusService }) {
     onSuccess: () => {
       setDirty(false);
       toast.success(`Saved ${service.name} .env`);
+      void queryClient.invalidateQueries({ queryKey: ['uranus-env-variables', service.name] });
       void queryClient.invalidateQueries({ queryKey: ['uranus-services'] });
       void queryClient.invalidateQueries({ queryKey: ['uranus-references'] });
     },
@@ -83,7 +91,13 @@ function EnvEditor({ service }: { service: UranusService }) {
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2">
-        <h2 className="text-lg font-semibold flex-1">{service.name}</h2>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-lg font-semibold">{service.name}</h2>
+          <p className="truncate text-xs text-muted-foreground">
+            {service.title}
+            {service.updated_at && ` · updated ${shortDate(service.updated_at)}`}
+          </p>
+        </div>
         {content === null ? (
           <Button
             size="sm"
@@ -110,6 +124,41 @@ function EnvEditor({ service }: { service: UranusService }) {
           {deploying ? 'Deploying...' : 'Deploy env'}
         </Button>
       </div>
+
+      {content === null &&
+        (variables.isLoading ? (
+          <p className="text-sm text-muted-foreground">Reading .env...</p>
+        ) : variables.error ? (
+          <OnePasswordErrorState error={variables.error} onRetry={() => void variables.refetch()} />
+        ) : variables.data && variables.data.length > 0 ? (
+          <div className="overflow-hidden rounded-md border border-border">
+            <table className="w-full text-sm">
+              <tbody>
+                {variables.data.map((v) => (
+                  <tr
+                    key={`${v.line}-${v.variable}`}
+                    className="border-b border-border last:border-0"
+                  >
+                    <td className="px-3 py-1.5 font-mono text-xs">{v.variable}</td>
+                    <td className="px-3 py-1.5 text-xs text-muted-foreground">
+                      {v.kind === 'reference' ? (
+                        <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-amber-500">
+                          {v.item_title ?? 'missing 1Password item'}
+                        </span>
+                      ) : v.kind === 'empty' ? (
+                        'empty'
+                      ) : (
+                        '••••••••'
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">This .env has no variables.</p>
+        ))}
 
       {content !== null && (
         <>
@@ -158,7 +207,7 @@ export function UranusPage() {
   } = useQuery({ queryKey: ['uranus-services'], queryFn: listUranusServices });
 
   // Can take several seconds the first time; services render without it.
-  const { data: refs } = useQuery({
+  const { data: refs, error: refsError } = useQuery({
     queryKey: ['uranus-references'],
     queryFn: uranusReferences,
     enabled: services.length > 0,
@@ -182,6 +231,11 @@ export function UranusPage() {
           <p className="text-sm text-muted-foreground">No Uranus services found.</p>
         ) : (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-[320px_1fr]">
+            {refsError != null && (
+              <p className="text-xs text-destructive lg:col-span-2">
+                Could not read which 1Password items the services reference: {String(refsError)}
+              </p>
+            )}
             <div className="space-y-2">
               {services.map((s) => {
                 const items = refs?.[s.name];
