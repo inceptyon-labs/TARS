@@ -865,10 +865,16 @@ pub fn apply(
                 ));
             }
         }
+        let existing = match &target {
+            Some(id) => Some(project_op.item_full(id).map_err(e2s)?),
+            None => None,
+        };
+        if let Some(meta) = existing.as_ref().and_then(FullItem::meta) {
+            adopt_existing_sections(&mut plan.projects[i], &meta.sections);
+        }
         let pr = &plan.projects[i];
         let field_count: usize = pr.sections.iter().map(|s| s.fields.len()).sum();
-        let id = if let Some(id) = target {
-            let mut item = project_op.item_full(&id).map_err(e2s)?;
+        let id = if let (Some(id), Some(mut item)) = (target, existing) {
             let mut added = 0;
             for s in &pr.sections {
                 item.ensure_section(&s.id, &s.label);
@@ -1000,6 +1006,30 @@ pub fn apply(
         );
     }
     Ok(report)
+}
+
+/// When merging, keep a file's section where an earlier import put it: the
+/// existing item's section with the same label (the file's path) wins over
+/// the id this batch would allocate, so re-importing a file whose slug
+/// collides with another's lands in the same section.
+fn adopt_existing_sections(pr: &mut PlannedProject, existing: &[super::SectionMeta]) {
+    for (sub, sid) in &mut pr.section_ids {
+        let Some(found) = existing
+            .iter()
+            .find(|e| e.label == *sub && e.id != "common")
+        else {
+            continue;
+        };
+        if found.id == *sid {
+            continue;
+        }
+        for s in &mut pr.sections {
+            if s.id == *sid && s.label == *sub {
+                s.id.clone_from(&found.id);
+            }
+        }
+        sid.clone_from(&found.id);
+    }
 }
 
 /// Variables that make the dynamic loader run code in any child process
@@ -1559,6 +1589,31 @@ mod tests {
             })
             .collect();
         assert_ne!(refs[0], refs[1], "each file keeps its own value");
+    }
+
+    #[test]
+    fn merge_reuses_the_existing_section_of_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "delta/apps_a/.env", "K=two\n");
+        let entries = vec![entry_for_rel("delta/apps_a/.env", dir.path(), false).unwrap()];
+        let mut plan = build_plan(entries, &Manifest::default(), None);
+        assert_eq!(plan.projects[0].sections[0].id, "apps_a_env");
+        // An earlier import put this file in apps_a_env_2 (apps/a/.env took apps_a_env).
+        let existing = vec![
+            super::super::SectionMeta {
+                id: "apps_a_env".into(),
+                label: "apps/a/.env".into(),
+            },
+            super::super::SectionMeta {
+                id: "apps_a_env_2".into(),
+                label: "apps_a/.env".into(),
+            },
+        ];
+        adopt_existing_sections(&mut plan.projects[0], &existing);
+        assert_eq!(plan.projects[0].sections[0].id, "apps_a_env_2");
+        let f = &plan.files[0];
+        let r = plan.reference_for(f, "K", &f.pairs[0].1, "Dev");
+        assert!(r.ends_with("/apps_a_env_2/K"), "{r}");
     }
 
     #[test]
