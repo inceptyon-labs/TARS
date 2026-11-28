@@ -73,6 +73,11 @@ const queryClient = new QueryClient({
       staleTime: 1000 * 60, // 1 minute
       retry: 1,
     },
+    // Reveal results and secret inputs live in mutation state; drop them as
+    // soon as no component observes the mutation instead of after 5 minutes.
+    mutations: {
+      gcTime: 0,
+    },
   },
 });
 

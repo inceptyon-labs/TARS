@@ -35,6 +35,7 @@ function EnvEditor({ service }: { service: UranusService }) {
   const logRef = useRef<HTMLDivElement>(null);
 
   // Values stay in memory only while this editor is mounted.
+  // Drop the plaintext from state on teardown.
   useEffect(() => () => setContent(null), []);
 
   useEffect(() => {
@@ -114,6 +115,7 @@ function EnvEditor({ service }: { service: UranusService }) {
         <>
           <textarea
             value={content}
+            readOnly={save.isPending}
             onChange={(e) => {
               setContent(e.target.value);
               setDirty(true);

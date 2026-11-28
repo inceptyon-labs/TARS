@@ -4,7 +4,7 @@ use rusqlite::Connection;
 
 use super::db::DatabaseError;
 
-const CURRENT_VERSION: i32 = 13;
+const CURRENT_VERSION: i32 = 14;
 
 /// Run all pending migrations
 ///
@@ -63,6 +63,10 @@ pub fn run_migrations(conn: &Connection) -> Result<(), DatabaseError> {
 
     if version < 13 {
         migrate_v13(conn)?;
+    }
+
+    if version < 14 {
+        migrate_v14(conn)?;
     }
 
     conn.pragma_update(None, "user_version", CURRENT_VERSION)?;
@@ -537,6 +541,19 @@ fn add_column_if_missing(
     Ok(())
 }
 
+fn migrate_v14(conn: &Connection) -> Result<(), DatabaseError> {
+    // The old ciphertext columns are only read by the one-time move to
+    // 1Password; name them for that.
+    for (table, column) in [
+        ("api_keys", "encrypted_key"),
+        ("project_secrets", "encrypted_data"),
+        ("developer_credentials", "encrypted_secret"),
+    ] {
+        rename_column_if_present(conn, table, column, "legacy_ciphertext")?;
+    }
+    Ok(())
+}
+
 fn rename_column_if_present(
     conn: &Connection,
     table: &str,
@@ -559,17 +576,9 @@ fn rename_column_if_present(
 
 fn migrate_v13(conn: &Connection) -> Result<(), DatabaseError> {
     // 1Password becomes the secret store. Each secret table records the item
-    // that holds its value; the old ciphertext column is renamed
-    // `legacy_ciphertext` and stays until the one-time move clears it (to '',
-    // since it is NOT NULL). api_keys rows become per-item validation state,
-    // keyed by op_item_id.
-    for (table, column) in [
-        ("api_keys", "encrypted_key"),
-        ("project_secrets", "encrypted_data"),
-        ("developer_credentials", "encrypted_secret"),
-    ] {
-        rename_column_if_present(conn, table, column, "legacy_ciphertext")?;
-    }
+    // that holds its value; the ciphertext stays until the one-time move
+    // clears it (to '', since the column is NOT NULL). api_keys rows become
+    // per-item validation state, keyed by op_item_id.
     add_column_if_missing(conn, "api_keys", "op_item_id", "TEXT")?;
     conn.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_api_keys_op_item ON api_keys(op_item_id)",
@@ -603,6 +612,21 @@ mod tests {
             .unwrap()
             .map(Result::unwrap)
             .collect()
+    }
+
+    #[test]
+    fn v14_renames_ciphertext_columns_of_a_v13_database() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn).unwrap();
+        // Simulate a database left at v13 by an earlier build.
+        conn.execute(
+            "ALTER TABLE api_keys RENAME COLUMN legacy_ciphertext TO encrypted_key",
+            [],
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 13).unwrap();
+        run_migrations(&conn).unwrap();
+        assert!(table_columns(&conn, "api_keys").contains(&"legacy_ciphertext".to_string()));
     }
 
     #[test]

@@ -87,7 +87,16 @@ function formatRelativeTime(iso: string | null): string | null {
   return `${days}d ago`;
 }
 
-function RotateKeyDialog({ k, onClose }: { k: ApiKeySummary; onClose: () => void }) {
+function RotateKeyDialog({
+  k,
+  onClose,
+  onRotated,
+}: {
+  k: ApiKeySummary;
+  onClose: () => void;
+  /** Called after a successful replace, so the row drops any revealed old value. */
+  onRotated: () => void;
+}) {
   const [newKey, setNewKey] = useState('');
   const queryClient = useQueryClient();
 
@@ -107,12 +116,14 @@ function RotateKeyDialog({ k, onClose }: { k: ApiKeySummary; onClose: () => void
       );
       queryClient.invalidateQueries({ queryKey: ['api-keys'] });
       rotate.reset();
+      onRotated();
       onClose();
     },
     onError: (err) => toast.error(`Failed to replace: ${String(err)}`),
   });
 
-  const canSave = newKey.trim().length > 0 && !rotate.isPending;
+  // Only once the affected repos and services are on screen.
+  const canSave = newKey.trim().length > 0 && usageQuery.isSuccess && !rotate.isPending;
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -450,7 +461,17 @@ function ApiKeyRow({ k, canValidate }: ApiKeyRowProps) {
           </div>
         </div>
       )}
-      {rotating && <RotateKeyDialog k={k} onClose={() => setRotating(false)} />}
+      {rotating && (
+        <RotateKeyDialog
+          k={k}
+          onClose={() => setRotating(false)}
+          onRotated={() => {
+            clearAutoHide();
+            setRevealedValue(null);
+            reveal.reset();
+          }}
+        />
+      )}
     </li>
   );
 }
