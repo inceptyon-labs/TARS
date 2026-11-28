@@ -101,6 +101,14 @@ impl Op {
         &self.vault
     }
 
+    /// The same binary, pointed at another vault.
+    pub fn in_vault(&self, vault: &str) -> Self {
+        Self {
+            bin: self.bin.clone(),
+            vault: vault.to_string(),
+        }
+    }
+
     /// Status from the last call, without calling `op`.
     pub fn passive_status() -> OpStatus {
         if find_binary().is_none() {
@@ -434,6 +442,62 @@ impl Op {
             &[],
         )
         .map(|_| ())
+    }
+
+    /// `op inject`: resolve `{{ op://... }}` references in `template`.
+    pub fn inject(&self, template: &[u8]) -> Result<SecretBytes, OpError> {
+        self.run(&["inject"], Some(template), &[])
+            .map(SecretBytes::new)
+    }
+
+    /// Resolve an env template the way `opr` does (`op run --env-file`) and
+    /// return the sha256 of each requested variable as the child process saw
+    /// it (`None` when unset). The child is `env -0`; its output (the values)
+    /// stays in memory and is dropped after hashing.
+    pub fn template_hashes(
+        &self,
+        template: &Path,
+        keys: &[String],
+    ) -> Result<std::collections::BTreeMap<String, Option<String>>, OpError> {
+        let env_file = format!("--env-file={}", template.display());
+        let out = gated(|| {
+            let mut cmd = self.command();
+            // Inherited values for these keys would mask a broken template.
+            for k in keys {
+                cmd.env_remove(k);
+            }
+            cmd.args(["run", &env_file, "--no-masking", "--", "/usr/bin/env", "-0"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            let child = cmd.spawn().map_err(|e| spawn_error(&e))?;
+            let output = child
+                .wait_with_output()
+                .map_err(|e| OpError::Failed(format!("op did not finish: {e}")))?;
+            let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+            Ok(RawOutput {
+                success: output.status.success(),
+                stdout: output.stdout,
+                error: classify(&stderr, &[]),
+                stderr,
+            })
+        })?;
+        if !out.success {
+            return Err(out.error);
+        }
+        let mut found = std::collections::BTreeMap::new();
+        for entry in out.stdout.split(|b| *b == 0) {
+            if let Some(eq) = entry.iter().position(|b| *b == b'=') {
+                let key = String::from_utf8_lossy(&entry[..eq]);
+                if keys.iter().any(|k| *k == key) {
+                    found.insert(
+                        key.into_owned(),
+                        super::secret::sha256_hex(&entry[eq + 1..]),
+                    );
+                }
+            }
+        }
+        Ok(keys.iter().map(|k| (k.clone(), found.remove(k))).collect())
     }
 
     // ── documents ──────────────────────────────────────────────────────

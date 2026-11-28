@@ -75,6 +75,11 @@ enum Commands {
         #[arg(short, long, global = true)]
         project: Option<PathBuf>,
     },
+    /// Move .env files into 1Password (the successor to env2op)
+    Env {
+        #[command(subcommand)]
+        action: commands::env::EnvCommands,
+    },
     /// Manage plugin cache
     Cache {
         #[command(subcommand)]
@@ -199,6 +204,12 @@ fn main() {
         Commands::Mcp { action, project } => {
             if let Err(e) = commands::mcp::execute(action, project.as_ref()) {
                 eprintln!("Error: {e}");
+                std::process::exit(1);
+            }
+        }
+        Commands::Env { action } => {
+            if let Err(e) = commands::env::execute(action) {
+                eprintln!("tars env: {e}");
                 std::process::exit(1);
             }
         }

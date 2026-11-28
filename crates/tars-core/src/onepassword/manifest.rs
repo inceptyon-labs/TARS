@@ -164,6 +164,14 @@ pub fn load_uranus() -> Result<BTreeMap<String, UranusEntry>, String> {
     }
 }
 
+/// Write `uranus.json` (atomic, 0600), as env2op does.
+pub fn save_uranus(registry: &BTreeMap<String, UranusEntry>) -> Result<(), String> {
+    let path = uranus_path().ok_or("Cannot find the home directory")?;
+    let bytes = serde_json::to_vec_pretty(registry)
+        .map_err(|e| format!("Failed to serialize uranus.json: {e}"))?;
+    write_private(&path, &bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

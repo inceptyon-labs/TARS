@@ -5,6 +5,7 @@
 
 pub mod agent;
 pub mod command;
+pub mod env;
 pub mod hook;
 pub mod mcp;
 pub mod skill;

@@ -1530,6 +1530,62 @@ export async function listRepointTargets(): Promise<RepointTarget[]> {
   return invoke('list_repoint_targets');
 }
 
+// Importing a project's .env files into 1Password (env2op's layout)
+export interface EnvFileStatus {
+  relative_path: string;
+  /** The template an import writes, relative to the project. */
+  template: string;
+  template_exists: boolean;
+  is_symlink: boolean;
+  keys: number;
+  /** Why the strict parser refused it (line numbers and key names only). */
+  errors: string[];
+  cross_checked: boolean;
+}
+
+export interface ImportPlanSummary {
+  providers: { title: string; vault: string; existing: boolean; uses: string[] }[];
+  projects: {
+    repo: string;
+    existing: boolean;
+    sections: { label: string; fields: number }[];
+  }[];
+  private_keys: string[];
+  unmapped_api_keys: string[];
+  keep: string[];
+  refused: { file: string; errors: string[] }[];
+  not_cross_checked: string[];
+  files_ok: number;
+}
+
+export interface ImportReport {
+  /** Progress lines: names, ids, titles; never values. */
+  log: string[];
+  templates: string[];
+  quarantined: string[];
+}
+
+export async function getProjectEnvFiles(projectId: string): Promise<EnvFileStatus[]> {
+  return invoke('project_env_files', { projectId });
+}
+
+/** What importing these files (paths relative to the project) would create. Changes nothing. */
+export async function planProjectEnvImport(
+  projectId: string,
+  files: string[]
+): Promise<ImportPlanSummary> {
+  return invoke('plan_project_env_import', { projectId, files });
+}
+
+/** Create the items, write and verify templates; with quarantine, move originals to ~/.secrets-quarantine. */
+export async function applyProjectEnvImport(
+  projectId: string,
+  files: string[],
+  quarantine: boolean
+): Promise<ImportReport> {
+  return invoke('apply_project_env_import', { projectId, files, quarantine });
+}
+
 // Uranus services (box .env as a 1Password Document)
 export interface UranusService {
   name: string;

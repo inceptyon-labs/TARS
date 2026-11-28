@@ -9,6 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use tars_core::backup::{Backup, BackupFile};
 use tars_core::diff::plan::generate_text_diff;
+use tars_core::onepassword::import;
 use tars_core::onepassword::template::{self, LineKind, OpRef, TemplateLine};
 use tars_core::onepassword::{self as onepw, ItemMeta, Op, SecretValue};
 use tars_core::storage::BackupStore;
@@ -737,6 +738,138 @@ pub async fn apply_project_env_change(
         backup_id,
         warnings,
     })
+}
+
+// ── importing .env files ──────────────────────────────────────────────
+
+/// An env file in the project, read in the backend: key count or why it was
+/// refused, never values.
+#[derive(Debug, Clone, Serialize)]
+pub struct EnvFileStatus {
+    pub relative_path: String,
+    /// The template an import writes, relative to the project.
+    pub template: String,
+    pub template_exists: bool,
+    pub is_symlink: bool,
+    pub keys: usize,
+    pub errors: Vec<String>,
+    /// Whether the npm dotenv cross-check ran (needs node).
+    pub cross_checked: bool,
+}
+
+fn project_env_entries(
+    project_path: &Path,
+    repo: &str,
+    files: &[String],
+) -> Result<Vec<import::EnvEntry>, String> {
+    let found: BTreeSet<String> = import::find_env_files(project_path, 6)
+        .into_iter()
+        .filter_map(|p| {
+            p.strip_prefix(project_path)
+                .ok()
+                .map(|r| r.display().to_string())
+        })
+        .collect();
+    files
+        .iter()
+        .map(|rel| {
+            if found.contains(rel) {
+                Ok(import::EnvEntry {
+                    repo: repo.to_string(),
+                    repo_dir: project_path.to_path_buf(),
+                    sub: rel.clone(),
+                    keep: false,
+                })
+            } else {
+                Err(format!("{rel} is not an env file in this project"))
+            }
+        })
+        .collect()
+}
+
+/// The project's `.env*` / `.dev.vars*` files and whether each can be
+/// imported.
+#[tauri::command]
+pub async fn project_env_files(
+    project_id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<EnvFileStatus>, String> {
+    let (_, path) = project_repo(&state, &project_id)?;
+    tokio::task::spawn_blocking(move || {
+        import::find_env_files(&path, 6)
+            .into_iter()
+            .map(|file| {
+                let read = tars_core::onepassword::dotenv::read_env(&file);
+                let rel = file
+                    .strip_prefix(&path)
+                    .unwrap_or(&file)
+                    .display()
+                    .to_string();
+                let name = dir_name(&file);
+                let template = file.with_file_name(import::template_name(&name));
+                EnvFileStatus {
+                    template: template
+                        .strip_prefix(&path)
+                        .unwrap_or(&template)
+                        .display()
+                        .to_string(),
+                    template_exists: template.exists(),
+                    is_symlink: file
+                        .symlink_metadata()
+                        .is_ok_and(|m| m.file_type().is_symlink()),
+                    keys: read.pairs.len(),
+                    errors: read.errors,
+                    cross_checked: read.cross_checked,
+                    relative_path: rel,
+                }
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| format!("Task failed: {e}"))
+}
+
+/// What importing these files would create (names only). Changes nothing.
+#[tauri::command]
+pub async fn plan_project_env_import(
+    project_id: String,
+    files: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<import::PlanSummary, String> {
+    let (repo, path) = project_repo(&state, &project_id)?;
+    tokio::task::spawn_blocking(move || {
+        let entries = project_env_entries(&path, &repo, &files)?;
+        let manifest = tars_core::onepassword::manifest::Manifest::load_default()?;
+        Ok(import::build_plan(entries, &manifest, None).summary())
+    })
+    .await
+    .map_err(|e| format!("Task failed: {e}"))?
+}
+
+/// Import: create the items, write and verify the templates, and (with
+/// `quarantine`) move the originals to `~/.secrets-quarantine`.
+#[tauri::command]
+pub async fn apply_project_env_import(
+    project_id: String,
+    files: Vec<String>,
+    quarantine: bool,
+    state: State<'_, AppState>,
+) -> Result<import::ApplyReport, String> {
+    let (repo, path) = project_repo(&state, &project_id)?;
+    with_op(move |op| {
+        let entries = project_env_entries(&path, &repo, &files)?;
+        let manifest = tars_core::onepassword::manifest::Manifest::load_default()?;
+        let plan = import::build_plan(entries, &manifest, None);
+        let opts = import::ApplyOptions {
+            vault: op.vault().to_string(),
+            quarantine,
+            force: false,
+            skip_refused: false,
+            paths: import::Paths::from_env(),
+        };
+        import::apply(op, plan, &opts, &mut |_| {})
+    })
+    .await
 }
 
 /// Items a variable can be repointed to: provider keys and Secure Notes.

@@ -199,7 +199,7 @@ pub fn is_template_name(name: &str) -> bool {
 }
 
 /// Directories never worth descending into.
-const SKIP_DIRS: [&str; 22] = [
+pub(crate) const SKIP_DIRS: [&str; 22] = [
     "node_modules",
     ".git",
     "target",

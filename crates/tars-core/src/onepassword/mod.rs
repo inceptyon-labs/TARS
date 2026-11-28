@@ -16,6 +16,8 @@
 //! - every `op` error passes through [`redact`] before it leaves.
 
 pub mod cli;
+pub mod dotenv;
+pub mod import;
 pub mod item;
 pub mod manifest;
 pub mod secret;
