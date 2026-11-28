@@ -10,20 +10,28 @@ import {
   Plus,
   Terminal,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   applyProjectEnvChange,
+  applyProjectEnvImport,
   getProjectEnv,
+  getProjectEnvFiles,
+  isOpLocked,
   listRepointTargets,
+  planProjectEnvImport,
   previewProjectEnvChange,
   rollback,
   type EnvChange,
+  type EnvFileStatus,
   type EnvPreview,
   type EnvRow,
   type EnvRowKind,
   type EnvTemplate,
+  type ImportPlanSummary,
+  type ImportReport,
 } from '../lib/ipc';
 import { cn } from '../lib/utils';
 import { OnePasswordErrorState } from './OnePasswordStatus';
@@ -392,6 +400,264 @@ function ChangeDialog({
   );
 }
 
+function ImportDialog({
+  projectId,
+  files,
+  plan,
+  onClose,
+  onImported,
+}: {
+  projectId: string;
+  files: string[];
+  plan: ImportPlanSummary;
+  onClose: () => void;
+  onImported: () => void;
+}) {
+  const [quarantine, setQuarantine] = useState(true);
+  const [error, setError] = useState<unknown>(null);
+  const [report, setReport] = useState<ImportReport | null>(null);
+
+  const applyMutation = useMutation({
+    mutationFn: () => applyProjectEnvImport(projectId, files, quarantine),
+    onSuccess: (r) => {
+      setReport(r);
+      setError(null);
+      toast.success(`Imported ${r.templates.length} file${r.templates.length === 1 ? '' : 's'}`);
+      onImported();
+    },
+    onError: (err) => {
+      if (isOpLocked(err)) setError(err);
+      else toast.error(`Import failed: ${err}`);
+    },
+  });
+
+  const blocked = plan.refused.length > 0;
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-xl">
+        <DialogHeader>
+          <DialogTitle>Import .env files</DialogTitle>
+          <DialogDescription>
+            {files.join(', ')}. Review what is created in 1Password.
+          </DialogDescription>
+        </DialogHeader>
+
+        {report ? (
+          <pre className="max-h-64 overflow-auto rounded-md border border-border bg-muted/30 p-2 text-xs font-mono">
+            {report.log.join('\n')}
+          </pre>
+        ) : (
+          <div className="space-y-3 max-h-[60vh] overflow-y-auto">
+            {plan.providers.length > 0 && (
+              <div>
+                <h4 className="text-xs font-medium mb-1">Provider items</h4>
+                <ul className="space-y-1">
+                  {plan.providers.map((p) => (
+                    <li key={`${p.vault}/${p.title}`} className="text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium">{p.title}</span>
+                        <span
+                          className={cn(
+                            'rounded px-1.5 py-0.5 text-[10px]',
+                            p.existing
+                              ? 'bg-muted text-muted-foreground'
+                              : 'bg-green-500/10 text-green-500'
+                          )}
+                        >
+                          {p.existing ? 'existing' : 'new'}
+                        </span>
+                      </div>
+                      {p.uses.length > 0 && (
+                        <div className="font-mono text-muted-foreground">{p.uses.join(', ')}</div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {plan.projects.map((p) => (
+              <div key={p.repo}>
+                <h4 className="text-xs font-medium mb-1 flex items-center gap-2">
+                  Project item: {p.repo}
+                  <span
+                    className={cn(
+                      'rounded px-1.5 py-0.5 text-[10px] font-normal',
+                      p.existing
+                        ? 'bg-muted text-muted-foreground'
+                        : 'bg-green-500/10 text-green-500'
+                    )}
+                  >
+                    {p.existing ? 'existing' : 'new'}
+                  </span>
+                </h4>
+                <ul className="list-disc pl-4 text-xs text-muted-foreground space-y-0.5">
+                  {p.sections.map((sec) => (
+                    <li key={sec.label}>
+                      {sec.label}: {sec.fields} field{sec.fields === 1 ? '' : 's'}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+            {plan.private_keys.length > 0 && (
+              <p className="text-xs text-muted-foreground">
+                Private keys (stored as their own items): {plan.private_keys.join(', ')}
+              </p>
+            )}
+            {plan.unmapped_api_keys.length > 0 && (
+              <p className="text-xs text-muted-foreground">
+                API keys without a known provider (kept in the project item):{' '}
+                {plan.unmapped_api_keys.join(', ')}
+              </p>
+            )}
+            {plan.refused.length > 0 && (
+              <div className="text-xs text-red-500 space-y-1">
+                <h4 className="font-medium">Refused (import is blocked)</h4>
+                {plan.refused.map((r) => (
+                  <div key={r.file}>
+                    <span className="font-mono">{r.file}</span>
+                    {r.errors.map((e, i) => (
+                      <div key={i}>{e}</div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
+            <label className="flex items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={quarantine}
+                onChange={(e) => setQuarantine(e.target.checked)}
+              />
+              Move the originals to ~/.secrets-quarantine after verifying
+            </label>
+          </div>
+        )}
+
+        {error != null && (
+          <OnePasswordErrorState
+            error={error}
+            onRetry={() => {
+              setError(null);
+              applyMutation.mutate();
+            }}
+          />
+        )}
+
+        <DialogFooter>
+          {report ? (
+            <Button onClick={onClose}>Close</Button>
+          ) : (
+            <>
+              <Button variant="outline" onClick={onClose}>
+                Cancel
+              </Button>
+              <Button
+                disabled={blocked || applyMutation.isPending}
+                onClick={() => applyMutation.mutate()}
+              >
+                {applyMutation.isPending ? 'Importing...' : 'Import'}
+              </Button>
+            </>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ImportBlock({
+  projectId,
+  files,
+  onImported,
+}: {
+  projectId: string;
+  files: EnvFileStatus[];
+  onImported: () => void;
+}) {
+  const [selected, setSelected] = useState<string[]>([]);
+  const [review, setReview] = useState<{ files: string[]; plan: ImportPlanSummary } | null>(null);
+
+  const planMutation = useMutation({
+    mutationFn: (names: string[]) => planProjectEnvImport(projectId, names),
+    onSuccess: (plan, names) => setReview({ files: names, plan }),
+    onError: (err) => toast.error(`Preview failed: ${err}`),
+  });
+
+  const toggle = (path: string, on: boolean) =>
+    setSelected((cur) => (on ? [...cur, path] : cur.filter((p) => p !== path)));
+  const chosen = files
+    .filter((f) => selected.includes(f.relative_path))
+    .map((f) => f.relative_path);
+
+  return (
+    <div className="rounded-md border border-border overflow-hidden">
+      <div className="flex items-center justify-between gap-3 px-3 py-2 bg-muted/30 border-b border-border">
+        <div className="text-sm font-medium">Import .env files</div>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={chosen.length === 0 || planMutation.isPending}
+          onClick={() => planMutation.mutate(chosen)}
+        >
+          <Upload className="h-3.5 w-3.5" />
+          {planMutation.isPending ? 'Planning...' : 'Preview import'}
+        </Button>
+      </div>
+      <ul className="divide-y divide-border/50">
+        {files.map((f) => {
+          const refused = f.errors.length > 0;
+          return (
+            <li key={f.relative_path} className="flex items-start gap-3 px-3 py-2 text-xs">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                aria-label={`Select ${f.relative_path}`}
+                disabled={refused}
+                checked={selected.includes(f.relative_path)}
+                onChange={(e) => toggle(f.relative_path, e.target.checked)}
+              />
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono">{f.relative_path}</span>
+                  {f.is_symlink && (
+                    <span className="rounded px-1.5 py-0.5 text-[10px] bg-muted text-muted-foreground">
+                      symlink
+                    </span>
+                  )}
+                  {!refused && <span className="text-muted-foreground">{f.keys} keys</span>}
+                </div>
+                {refused &&
+                  f.errors.map((e, i) => (
+                    <div key={i} className="text-red-500">
+                      {e}
+                    </div>
+                  ))}
+                {!f.cross_checked && (
+                  <div className="text-muted-foreground">not cross-checked (node missing)</div>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {review && (
+        <ImportDialog
+          projectId={projectId}
+          files={review.files}
+          plan={review.plan}
+          onClose={() => setReview(null)}
+          onImported={() => {
+            setSelected([]);
+            onImported();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
 function TemplateTable({
   template,
   onAction,
@@ -506,6 +772,12 @@ export function ProjectEnvPanel({ projectId }: { projectId: string }) {
     queryFn: () => getProjectEnv(projectId),
   });
 
+  const { data: envFiles = [] } = useQuery({
+    queryKey: ['project-env-files', projectId],
+    queryFn: () => getProjectEnvFiles(projectId),
+  });
+  const importable = envFiles.filter((f) => !f.template_exists);
+
   if (error) {
     return (
       <div className="tars-panel rounded-lg p-4">
@@ -513,7 +785,7 @@ export function ProjectEnvPanel({ projectId }: { projectId: string }) {
       </div>
     );
   }
-  if (!env || env.templates.length === 0) return null;
+  if (!env || (env.templates.length === 0 && importable.length === 0)) return null;
 
   return (
     <div className="tars-panel rounded-lg overflow-hidden">
@@ -536,6 +808,16 @@ export function ProjectEnvPanel({ projectId }: { projectId: string }) {
       </div>
       {expanded && (
         <div className="p-4 space-y-4">
+          {importable.length > 0 && (
+            <ImportBlock
+              projectId={projectId}
+              files={importable}
+              onImported={() => {
+                void queryClient.invalidateQueries({ queryKey: ['project-env', projectId] });
+                void queryClient.invalidateQueries({ queryKey: ['project-env-files', projectId] });
+              }}
+            />
+          )}
           {env.templates.map((t) => (
             <TemplateTable
               key={t.path}

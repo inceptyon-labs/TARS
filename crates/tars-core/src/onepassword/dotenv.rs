@@ -123,12 +123,12 @@ pub fn parse(text: &str) -> (Pairs, Vec<String>) {
                 ));
                 continue;
             }
-        } else if raw.starts_with('"') {
+        } else if let Some(open) = raw.strip_prefix('"') {
             let v = if let Some(v) = quoted(raw, '"') {
                 v.to_string()
-            } else if !raw[1..].contains('"') {
+            } else if !open.contains('"') {
                 // Multi-line: runs until a line that ends with the closing quote.
-                let mut body = vec![raw[1..].to_string()];
+                let mut body = vec![open.to_string()];
                 while i < lines.len() && !lines[i].trim_end().ends_with('"') {
                     body.push(lines[i].to_string());
                     i += 1;

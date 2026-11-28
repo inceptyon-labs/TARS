@@ -402,8 +402,7 @@ pub fn build_plan(
             .pairs
             .iter()
             .find(|(pk, _)| pk == k)
-            .map(|(_, v)| v.clone())
-            .unwrap_or_else(|| SecretValue::new(""))
+            .map_or_else(|| SecretValue::new(""), |(_, v)| v.clone())
     };
     let label_of = |files: &[PlannedFile], uses: &[(usize, String)]| -> Vec<(String, String)> {
         uses.iter()
@@ -411,7 +410,8 @@ pub fn build_plan(
             .collect()
     };
 
-    let mut by_label: Vec<((&str, &str), Vec<(String, Vec<(usize, String)>)>)> = Vec::new();
+    type Group = Vec<(String, Vec<(usize, String)>)>;
+    let mut by_label: Vec<((&str, &str), Group)> = Vec::new();
     for ((name, label, h), uses) in prov {
         match by_label.iter_mut().find(|(nl, _)| *nl == (name, label)) {
             Some((_, group)) => group.push((h, uses)),
@@ -514,16 +514,15 @@ pub fn build_plan(
             } else {
                 slug(&f.entry.sub)
             };
-            let idx = match sections.iter().position(|s| s.id == sid) {
-                Some(i) => i,
-                None => {
-                    sections.push(PlannedSection {
-                        id: sid,
-                        label: f.entry.sub.clone(),
-                        fields: Vec::new(),
-                    });
-                    sections.len() - 1
-                }
+            let idx = if let Some(i) = sections.iter().position(|s| s.id == sid) {
+                i
+            } else {
+                sections.push(PlannedSection {
+                    id: sid,
+                    label: f.entry.sub.clone(),
+                    fields: Vec::new(),
+                });
+                sections.len() - 1
             };
             let fields = &mut sections[idx].fields;
             if !fields.iter().any(|(fk, _)| fk == k) {

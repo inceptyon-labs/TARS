@@ -17,7 +17,7 @@ pub enum EnvCommands {
         /// Env files, or batch files listing env files relative to ~/Development
         #[arg(required = true)]
         inputs: Vec<PathBuf>,
-        /// Put *PRIVATE_KEY values in this vault instead of the project item
+        /// Put `*PRIVATE_KEY` values in this vault instead of the project item
         #[arg(long)]
         wallet_vault: Option<String>,
     },
