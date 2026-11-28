@@ -3,12 +3,12 @@
  "diagram_type": "architecture",
  "meta": {
   "title": "TARS System Overview",
-  "output": ".archify/architecture-tars-overview-20261003-201422/tars-overview.html",
+  "output": ".archify/architecture-tars-overview-20261127-221548/tars-overview.html",
   "quality_profile": "showcase",
   "repository": {
    "url": "git@github.com:inceptyon-labs/TARS.git",
    "link_mode": "local-only",
-   "revision": "b7cdcbb7889f7e10783feff91152b7ed28eb7e4d"
+   "revision": "f05a30b098fb04705338a1aea60487f9908ad6c8"
   }
  },
  "components": [
@@ -188,8 +188,8 @@
     },
     {
      "path": "apps/tars-desktop/src-tauri/src/commands/api_keys.rs",
-     "line": 12,
-     "end_line": 12
+     "line": 16,
+     "end_line": 16
     }
    ]
   },
@@ -241,10 +241,10 @@
    ]
   },
   {
-   "id": "keychain",
+   "id": "onepassword",
    "type": "security",
-   "label": "OS keychain",
-   "sublabel": "master key",
+   "label": "1Password",
+   "sublabel": "op CLI + app",
    "pos": [
     830,
     110
@@ -253,17 +253,22 @@
     140,
     60
    ],
-   "tag": "AES-256-GCM",
+   "tag": "Touch ID",
    "sources": [
     {
-     "path": "crates/tars-core/src/crypto.rs",
-     "line": 42,
-     "end_line": 48
+     "path": "crates/tars-core/src/onepassword/mod.rs",
+     "line": 1,
+     "end_line": 17
     },
     {
-     "path": "crates/tars-core/src/storage/secrets.rs",
-     "line": 3,
-     "end_line": 6
+     "path": "crates/tars-core/src/onepassword/cli.rs",
+     "line": 136,
+     "end_line": 145
+    },
+    {
+     "path": "crates/tars-core/src/onepassword/cli.rs",
+     "line": 355,
+     "end_line": 358
     }
    ]
   },
@@ -344,6 +349,27 @@
      "end_line": 10
     }
    ]
+  },
+  {
+   "id": "uranus",
+   "type": "external",
+   "label": "Uranus box",
+   "sublabel": "deploy --up",
+   "pos": [
+    40,
+    680
+   ],
+   "size": [
+    140,
+    60
+   ],
+   "sources": [
+    {
+     "path": "apps/tars-desktop/src-tauri/src/commands/uranus.rs",
+     "line": 162,
+     "end_line": 173
+    }
+   ]
   }
  ],
  "boundaries": [
@@ -408,10 +434,10 @@
    "label": "profiles, backups"
   },
   {
-   "id": "core-keychain",
+   "id": "core-onepassword",
    "from": "core",
-   "to": "keychain",
-   "label": "master key",
+   "to": "onepassword",
+   "label": "stdin / named pipe",
    "variant": "security",
    "fromSide": "top",
    "toSide": "left"
@@ -450,6 +476,13 @@
    "from": "cli",
    "to": "core",
    "label": "same engine"
+  },
+  {
+   "id": "ipc-uranus",
+   "from": "ipc",
+   "to": "uranus",
+   "label": "spawn deploy",
+   "variant": "dashed"
   }
  ],
  "cards": [
@@ -468,7 +501,7 @@
    "title": "Trust boundaries",
    "items": [
     "Webview has no direct fs or network, only IPC (CSP in tauri.conf.json)",
-    "Secrets encrypted in SQLite, master key held in the OS keychain",
+    "Secrets live in 1Password; values reach op on stdin or a named pipe, only reveal commands return one",
     "Scanned config is read, never executed"
    ]
   },
