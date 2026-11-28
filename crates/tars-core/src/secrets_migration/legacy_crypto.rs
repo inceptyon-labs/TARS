@@ -1,13 +1,10 @@
-//! Encryption module for project secrets
+//! The pre-1Password secret store: AES-256-GCM with a master key in the OS
+//! keychain (`com.tars.desktop` / `master-key`). Only the one-time move to
+//! 1Password reads it; nothing writes new ciphertext.
 //!
-//! Uses AES-256-GCM for encryption with a master key stored in the OS keychain.
-//! - macOS: Keychain
-//! - Windows: Credential Manager
-//! - Linux: Secret Service (GNOME Keyring, `KWallet`)
-//!
-//! Debug and test builds intentionally default to a deterministic local dev key
-//! so local development does not constantly prompt for keychain access. Set
-//! `TARS_USE_SYSTEM_KEYRING=1` to force debug builds back onto the OS keychain.
+//! Debug and test builds default to a deterministic local dev key (debug
+//! builds have their own data dir, so those rows never mix with release
+//! data). Set `TARS_USE_SYSTEM_KEYRING=1` to force the OS keychain.
 
 use aes_gcm::aead::{Aead, OsRng};
 use aes_gcm::{AeadCore, Aes256Gcm, Key, KeyInit, Nonce};
@@ -35,20 +32,18 @@ pub enum CryptoError {
     InvalidKey,
 }
 
-/// Get or create the master encryption key from the OS keychain.
-///
-/// On first call, generates a random 256-bit key and stores it.
-/// Subsequent calls retrieve the stored key.
-fn get_or_create_master_key() -> Result<[u8; 32], CryptoError> {
+fn keychain_entry() -> Result<keyring::Entry, CryptoError> {
+    keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
+        .map_err(|e| CryptoError::Keyring(e.to_string()))
+}
+
+/// The stored master key. Never creates one: no key means nothing can be
+/// decrypted.
+fn get_master_key() -> Result<[u8; 32], CryptoError> {
     if should_use_local_dev_key() {
         return Ok(local_dev_master_key());
     }
-
-    let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
-        .map_err(|e| CryptoError::Keyring(e.to_string()))?;
-
-    // Try to get existing key
-    match entry.get_password() {
+    match keychain_entry()?.get_password() {
         Ok(hex_key) => {
             let bytes = hex::decode(&hex_key).map_err(|_| CryptoError::InvalidKey)?;
             if bytes.len() != 32 {
@@ -58,17 +53,38 @@ fn get_or_create_master_key() -> Result<[u8; 32], CryptoError> {
             key.copy_from_slice(&bytes);
             Ok(key)
         }
-        Err(keyring::Error::NoEntry) => {
-            // Generate new key
+        Err(keyring::Error::NoEntry) => Err(CryptoError::Keyring(
+            "no TARS master key in the keychain".to_string(),
+        )),
+        Err(e) => Err(CryptoError::Keyring(e.to_string())),
+    }
+}
+
+/// Get the master key, creating one when missing. Only the v4 schema
+/// migration (re-encrypting pre-v4 rows) needs this.
+fn get_or_create_master_key() -> Result<[u8; 32], CryptoError> {
+    match get_master_key() {
+        Err(CryptoError::Keyring(msg)) if msg.starts_with("no TARS master key") => {
             let key = Aes256Gcm::generate_key(OsRng);
-            let hex_key = hex::encode(key.as_slice());
-            entry
-                .set_password(&hex_key)
+            keychain_entry()?
+                .set_password(&hex::encode(key.as_slice()))
                 .map_err(|e| CryptoError::Keyring(e.to_string()))?;
             let mut key_arr = [0u8; 32];
             key_arr.copy_from_slice(key.as_slice());
             Ok(key_arr)
         }
+        other => other,
+    }
+}
+
+/// Remove the keychain master key. Returns false when there was none.
+pub fn delete_master_key() -> Result<bool, CryptoError> {
+    if should_use_local_dev_key() {
+        return Ok(false);
+    }
+    match keychain_entry()?.delete_credential() {
+        Ok(()) => Ok(true),
+        Err(keyring::Error::NoEntry) => Ok(false),
         Err(e) => Err(CryptoError::Keyring(e.to_string())),
     }
 }
@@ -104,13 +120,9 @@ fn local_dev_master_key() -> [u8; 32] {
     key
 }
 
-/// Encrypt a plaintext string.
-///
-/// Returns `(nonce_hex, ciphertext_hex)`.
-///
-/// # Errors
-/// Returns an error if encryption fails or the keychain is unavailable.
-pub fn encrypt(plaintext: &str) -> Result<(String, String), CryptoError> {
+/// Encrypt a plaintext string. Returns `(nonce_hex, ciphertext_hex)`. Used
+/// only by the v4 schema migration and tests.
+pub(crate) fn encrypt(plaintext: &str) -> Result<(String, String), CryptoError> {
     let key_bytes = get_or_create_master_key()?;
     let key = Key::<Aes256Gcm>::from_slice(&key_bytes);
     let cipher = Aes256Gcm::new(key);
@@ -128,7 +140,7 @@ pub fn encrypt(plaintext: &str) -> Result<(String, String), CryptoError> {
 /// # Errors
 /// Returns an error if decryption fails or the keychain is unavailable.
 pub fn decrypt(nonce_hex: &str, ciphertext_hex: &str) -> Result<String, CryptoError> {
-    let key_bytes = get_or_create_master_key()?;
+    let key_bytes = get_master_key()?;
     let key = Key::<Aes256Gcm>::from_slice(&key_bytes);
     let cipher = Aes256Gcm::new(key);
 

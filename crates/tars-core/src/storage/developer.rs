@@ -1,17 +1,16 @@
 //! Global developer account, app target, and release command storage.
 //!
-//! Developer credentials are reusable across projects and app targets. Secret
-//! payloads are AES-256-GCM encrypted with the shared TARS master key stored in
-//! the OS keychain.
+//! Developer credentials are reusable across projects and app targets. The
+//! secret payload is a 1Password item (a Document for file-like credentials,
+//! an API Credential otherwise); this table keeps the metadata, the item id
+//! and the app-target links.
 
 use super::db::DatabaseError;
-use crate::crypto;
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::fmt;
 
-/// Credential list row. Does not include decrypted secret material.
+/// Credential row. Holds no secret material.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeveloperCredentialSummary {
     pub id: i64,
@@ -20,62 +19,25 @@ pub struct DeveloperCredentialSummary {
     pub label: String,
     pub tags: Vec<String>,
     pub metadata: serde_json::Value,
+    /// The 1Password item holding the secret.
+    pub op_item_id: Option<String>,
+    /// `"document"` or `"credential"` (an API Credential's `credential` field).
+    pub op_kind: Option<String>,
+    /// True while the secret is still TARS ciphertext awaiting the move to
+    /// 1Password.
+    pub legacy: bool,
     pub created_at: String,
     pub updated_at: String,
 }
 
-/// Decrypted credential record.
-#[derive(Clone)]
-pub struct DeveloperCredential {
-    pub id: i64,
-    pub provider: String,
-    pub credential_type: String,
-    pub label: String,
-    pub tags: Vec<String>,
-    pub metadata: serde_json::Value,
-    pub secret: String,
-    pub created_at: String,
-    pub updated_at: String,
-}
-
-impl fmt::Debug for DeveloperCredential {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("DeveloperCredential")
-            .field("id", &self.id)
-            .field("provider", &self.provider)
-            .field("credential_type", &self.credential_type)
-            .field("label", &self.label)
-            .field("tags", &self.tags)
-            .field("metadata", &self.metadata)
-            .field("secret", &"<redacted>")
-            .field("created_at", &self.created_at)
-            .field("updated_at", &self.updated_at)
-            .finish()
-    }
-}
-
-/// Input for creating/updating a developer credential.
-#[derive(Clone, Deserialize)]
+/// Input for creating/updating a developer credential's metadata.
+#[derive(Debug, Clone, Deserialize)]
 pub struct DeveloperCredentialInput {
     pub provider: String,
     pub credential_type: String,
     pub label: String,
     pub tags: Vec<String>,
     pub metadata: serde_json::Value,
-    pub secret: String,
-}
-
-impl fmt::Debug for DeveloperCredentialInput {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("DeveloperCredentialInput")
-            .field("provider", &self.provider)
-            .field("credential_type", &self.credential_type)
-            .field("label", &self.label)
-            .field("tags", &self.tags)
-            .field("metadata", &self.metadata)
-            .field("secret", &"<redacted>")
-            .finish()
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -145,98 +107,50 @@ impl<'a> DeveloperStore<'a> {
     }
 
     pub fn list_credentials(&self) -> Result<Vec<DeveloperCredentialSummary>, DatabaseError> {
-        let mut stmt = self.conn.prepare(
-            r"
-            SELECT id, provider, credential_type, label, tags_json, metadata_json, created_at, updated_at
-            FROM developer_credentials
-            ORDER BY provider, credential_type, label
-            ",
-        )?;
+        let mut stmt = self.conn.prepare(&format!(
+            "{CREDENTIAL_COLUMNS} ORDER BY provider, credential_type, label"
+        ))?;
         let rows = stmt.query_map([], row_to_credential_summary)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
-    pub fn get_credential(&self, id: i64) -> Result<Option<DeveloperCredential>, DatabaseError> {
-        let row = self
-            .conn
+    pub fn get_credential(
+        &self,
+        id: i64,
+    ) -> Result<Option<DeveloperCredentialSummary>, DatabaseError> {
+        self.conn
             .query_row(
-                r"
-                SELECT id, provider, credential_type, label, tags_json, metadata_json,
-                       encrypted_secret, nonce, created_at, updated_at
-                FROM developer_credentials
-                WHERE id = ?1
-                ",
+                &format!("{CREDENTIAL_COLUMNS} WHERE id = ?1"),
                 params![id],
-                |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, String>(5)?,
-                        row.get::<_, String>(6)?,
-                        row.get::<_, String>(7)?,
-                        row.get::<_, String>(8)?,
-                        row.get::<_, String>(9)?,
-                    ))
-                },
+                row_to_credential_summary,
             )
-            .optional()?;
-
-        let Some((
-            id,
-            provider,
-            credential_type,
-            label,
-            tags_json,
-            metadata_json,
-            encrypted_secret,
-            nonce,
-            created_at,
-            updated_at,
-        )) = row
-        else {
-            return Ok(None);
-        };
-
-        let secret = crypto::decrypt(&nonce, &encrypted_secret).map_err(|e| {
-            DatabaseError::Migration(format!("Failed to decrypt developer credential: {e}"))
-        })?;
-
-        Ok(Some(DeveloperCredential {
-            id,
-            provider,
-            credential_type,
-            label,
-            tags: parse_tags(&tags_json)?,
-            metadata: parse_metadata(&metadata_json)?,
-            secret,
-            created_at,
-            updated_at,
-        }))
+            .optional()
+            .map_err(Into::into)
     }
 
-    pub fn save_credential(&self, input: &DeveloperCredentialInput) -> Result<i64, DatabaseError> {
+    /// Insert a credential whose secret is already in 1Password.
+    pub fn save_credential(
+        &self,
+        input: &DeveloperCredentialInput,
+        op_item_id: &str,
+        op_kind: &str,
+    ) -> Result<i64, DatabaseError> {
         validate_nonempty("provider", &input.provider)?;
         validate_nonempty("credential type", &input.credential_type)?;
         validate_nonempty("label", &input.label)?;
-        validate_nonempty("secret", &input.secret)?;
 
         let tags_json = serde_json::to_string(&normalize_tags(&input.tags))
             .map_err(|e| DatabaseError::Migration(format!("Failed to serialize tags: {e}")))?;
         let metadata_json = serde_json::to_string(&input.metadata)
             .map_err(|e| DatabaseError::Migration(format!("Failed to serialize metadata: {e}")))?;
-        let (nonce, encrypted) = crypto::encrypt(&input.secret).map_err(|e| {
-            DatabaseError::Migration(format!("Failed to encrypt developer credential: {e}"))
-        })?;
         let now = Utc::now().to_rfc3339();
 
         self.conn.execute(
             r"
             INSERT INTO developer_credentials
-                (provider, credential_type, label, tags_json, metadata_json, encrypted_secret, nonce, created_at, updated_at)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)
+                (provider, credential_type, label, tags_json, metadata_json, encrypted_secret, nonce,
+                 op_item_id, op_kind, created_at, updated_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, '', '', ?6, ?7, ?8, ?8)
             ",
             params![
                 input.provider.trim(),
@@ -244,8 +158,8 @@ impl<'a> DeveloperStore<'a> {
                 input.label.trim(),
                 tags_json,
                 metadata_json,
-                encrypted,
-                nonce,
+                op_item_id,
+                op_kind,
                 now
             ],
         )?;
@@ -253,6 +167,7 @@ impl<'a> DeveloperStore<'a> {
         Ok(self.conn.last_insert_rowid())
     }
 
+    /// Update a credential's metadata (the secret is edited in 1Password).
     pub fn update_credential(
         &self,
         id: i64,
@@ -261,15 +176,11 @@ impl<'a> DeveloperStore<'a> {
         validate_nonempty("provider", &input.provider)?;
         validate_nonempty("credential type", &input.credential_type)?;
         validate_nonempty("label", &input.label)?;
-        validate_nonempty("secret", &input.secret)?;
 
         let tags_json = serde_json::to_string(&normalize_tags(&input.tags))
             .map_err(|e| DatabaseError::Migration(format!("Failed to serialize tags: {e}")))?;
         let metadata_json = serde_json::to_string(&input.metadata)
             .map_err(|e| DatabaseError::Migration(format!("Failed to serialize metadata: {e}")))?;
-        let (nonce, encrypted) = crypto::encrypt(&input.secret).map_err(|e| {
-            DatabaseError::Migration(format!("Failed to encrypt developer credential: {e}"))
-        })?;
         let now = Utc::now().to_rfc3339();
 
         let updated = self.conn.execute(
@@ -280,10 +191,8 @@ impl<'a> DeveloperStore<'a> {
                 label = ?3,
                 tags_json = ?4,
                 metadata_json = ?5,
-                encrypted_secret = ?6,
-                nonce = ?7,
-                updated_at = ?8
-            WHERE id = ?9
+                updated_at = ?6
+            WHERE id = ?7
             ",
             params![
                 input.provider.trim(),
@@ -291,14 +200,26 @@ impl<'a> DeveloperStore<'a> {
                 input.label.trim(),
                 tags_json,
                 metadata_json,
-                encrypted,
-                nonce,
                 now,
                 id
             ],
         )?;
 
         Ok(updated > 0)
+    }
+
+    /// Point a credential at the 1Password item holding its secret.
+    pub fn set_credential_item(
+        &self,
+        id: i64,
+        op_item_id: &str,
+        op_kind: &str,
+    ) -> Result<(), DatabaseError> {
+        self.conn.execute(
+            "UPDATE developer_credentials SET op_item_id = ?1, op_kind = ?2, updated_at = ?3 WHERE id = ?4",
+            params![op_item_id, op_kind, Utc::now().to_rfc3339(), id],
+        )?;
+        Ok(())
     }
 
     pub fn delete_credential(&self, id: i64) -> Result<bool, DatabaseError> {
@@ -543,6 +464,12 @@ impl<'a> DeveloperStore<'a> {
     }
 }
 
+const CREDENTIAL_COLUMNS: &str =
+    "SELECT id, provider, credential_type, label, tags_json, metadata_json,
+            created_at, updated_at, op_item_id, op_kind,
+            (encrypted_secret IS NOT NULL AND encrypted_secret <> '') AS legacy
+     FROM developer_credentials";
+
 fn row_to_credential_summary(row: &rusqlite::Row) -> rusqlite::Result<DeveloperCredentialSummary> {
     let tags_json: String = row.get(4)?;
     let metadata_json: String = row.get(5)?;
@@ -555,6 +482,9 @@ fn row_to_credential_summary(row: &rusqlite::Row) -> rusqlite::Result<DeveloperC
         metadata: parse_metadata(&metadata_json).map_err(to_sql_err)?,
         created_at: row.get(6)?,
         updated_at: row.get(7)?,
+        op_item_id: row.get(8)?,
+        op_kind: row.get(9)?,
+        legacy: row.get(10)?,
     })
 }
 

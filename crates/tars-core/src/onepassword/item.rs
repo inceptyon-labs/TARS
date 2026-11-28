@@ -306,24 +306,21 @@ impl FullItem {
         before - fields.len()
     }
 
-    /// Drop sections that no field uses any more.
-    pub fn prune_empty_sections(&mut self) {
-        let used: Vec<String> = self
+    /// Drop the section with this id when no field uses it any more.
+    pub fn remove_section_if_empty(&mut self, section_id: &str) {
+        let used = self
             .fields()
             .iter()
-            .filter_map(|f| f.pointer("/section/id").and_then(Value::as_str))
-            .map(str::to_string)
-            .collect();
+            .any(|f| f.pointer("/section/id").and_then(Value::as_str) == Some(section_id));
+        if used {
+            return;
+        }
         if let Some(sections) = self
             .object_mut()
             .get_mut("sections")
             .and_then(Value::as_array_mut)
         {
-            sections.retain(|s| {
-                s.get("id")
-                    .and_then(Value::as_str)
-                    .is_some_and(|id| used.iter().any(|u| u == id))
-            });
+            sections.retain(|s| s.get("id").and_then(Value::as_str) != Some(section_id));
         }
     }
 
@@ -413,10 +410,13 @@ mod tests {
         assert_eq!(meta.sections.iter().filter(|s| s.id == "tars").count(), 1);
         assert!(item.secret_strings().contains(&"rotated".to_string()));
         assert_eq!(item.remove_fields(&["tars__api"]), 1);
-        item.prune_empty_sections();
+        item.remove_section_if_empty("tars");
         let meta = item.meta().unwrap();
         assert!(meta.sections.iter().all(|s| s.id != "tars"));
-        assert!(meta.sections.iter().all(|s| s.id != "apps_api_env"));
+        assert!(
+            meta.sections.iter().any(|s| s.id == "apps_api_env"),
+            "others untouched"
+        );
         assert!(format!("{item:?}").contains("redacted"));
     }
 }

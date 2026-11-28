@@ -11,10 +11,9 @@ pub mod plugin_subscriptions;
 pub mod plugin_versions;
 pub mod profiles;
 pub mod projects;
-pub mod secrets;
 pub mod skill_library;
 
-pub use api_keys::ApiKeyStore;
+pub use api_keys::ApiKeyStateStore;
 pub use backups::BackupStore;
 pub use db::Database;
 pub use developer::DeveloperStore;
@@ -26,7 +25,6 @@ pub use plugin_subscriptions::{
 pub use plugin_versions::PluginVersionStore;
 pub use profiles::ProfileStore;
 pub use projects::ProjectStore;
-pub use secrets::SecretStore;
 pub use skill_library::{
     SkillDeployment, SkillDeploymentInput, SkillDeploymentStore, SkillSource, SkillSourceStore,
 };

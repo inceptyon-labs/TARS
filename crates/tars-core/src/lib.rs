@@ -25,13 +25,13 @@
 pub mod apply;
 pub mod backup;
 pub mod config;
-pub mod crypto;
 pub mod diff;
 pub mod export;
 pub mod onepassword;
 pub mod pricing;
 pub mod profile;
 pub mod project;
+pub mod secrets_migration;
 pub mod skills;
 pub mod storage;
 pub mod util;

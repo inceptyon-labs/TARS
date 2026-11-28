@@ -15,7 +15,6 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
-use tars_core::crypto;
 use tauri::State;
 use zip::write::FileOptions;
 use zip::{ZipArchive, ZipWriter};
@@ -79,26 +78,6 @@ struct PortableKdf {
     parallelism: u32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct PortableSecrets {
-    api_keys: Vec<PortableSecretRow>,
-    project_secrets: Vec<PortableProjectSecretRow>,
-    developer_credentials: Vec<PortableSecretRow>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct PortableSecretRow {
-    id: i64,
-    plaintext: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct PortableProjectSecretRow {
-    project_id: String,
-    name: String,
-    plaintext_json: String,
-}
-
 #[tauri::command]
 pub async fn create_local_app_data_backup(
     output_path: Option<String>,
@@ -136,7 +115,7 @@ pub async fn create_portable_app_data_backup(
         PathBuf::from,
     );
 
-    let (snapshot_path, manifest, portable_secrets) = state.with_db(|db| {
+    let (snapshot_path, manifest) = state.with_db(|db| {
         let temp_dir = state.data_dir().join(".backup-tmp");
         fs::create_dir_all(&temp_dir)
             .map_err(|e| format!("Failed to create temporary backup directory: {e}"))?;
@@ -155,11 +134,11 @@ pub async fn create_portable_app_data_backup(
                 .map_err(|e| format!("Failed to read schema version: {e}"))?,
             db_sha256: sha256_hex(&db_bytes),
         };
-        let portable_secrets = collect_portable_secrets(db.connection())?;
-        Ok((snapshot_path, manifest, portable_secrets))
+        Ok((snapshot_path, manifest))
     })?;
 
-    let zip_bytes = build_backup_zip(&snapshot_path, &manifest, Some(&portable_secrets))?;
+    // Secrets live in 1Password; the backup carries only item ids.
+    let zip_bytes = build_backup_zip(&snapshot_path, &manifest)?;
     let _ = fs::remove_file(&snapshot_path);
     write_portable_envelope(&backup_path, &manifest, &zip_bytes, &passphrase)?;
     backup_info_from_path(&backup_path, "portable", manifest.created_at)
@@ -182,7 +161,7 @@ pub async fn restore_app_data_backup(
     );
     let emergency = create_local_backup_at(&state, &emergency_path, "before-restore")?;
 
-    let (db_bytes, portable_secrets) = read_backup_payload(&restore_path, passphrase.as_deref())?;
+    let db_bytes = read_backup_payload(&restore_path, passphrase.as_deref())?;
     verify_db_bytes(&db_bytes)?;
 
     state.close_database();
@@ -192,10 +171,6 @@ pub async fn restore_app_data_backup(
     fs::write(&db_path, db_bytes).map_err(|e| format!("Failed to restore database: {e}"))?;
     remove_sqlite_sidecars(&db_path);
     state.init_database()?;
-
-    if let Some(secrets) = portable_secrets {
-        state.with_db(|db| apply_portable_secrets(db.connection(), &secrets))?;
-    }
 
     Ok(RestoreAppDataBackupResult {
         restored: true,
@@ -335,7 +310,7 @@ fn create_local_backup_at(
         Ok((snapshot_path, manifest))
     })?;
 
-    write_backup_zip(backup_path, &snapshot_path, &manifest, None)?;
+    write_backup_zip(backup_path, &snapshot_path, &manifest)?;
     let _ = fs::remove_file(&snapshot_path);
     backup_info_from_path(backup_path, backup_type, manifest.created_at)
 }
@@ -358,9 +333,8 @@ fn write_backup_zip(
     output_path: &Path,
     snapshot_path: &Path,
     manifest: &BackupManifest,
-    portable_secrets: Option<&PortableSecrets>,
 ) -> Result<(), String> {
-    let bytes = build_backup_zip(snapshot_path, manifest, portable_secrets)?;
+    let bytes = build_backup_zip(snapshot_path, manifest)?;
     if let Some(parent) = output_path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create backup directory: {e}"))?;
@@ -368,11 +342,7 @@ fn write_backup_zip(
     fs::write(output_path, bytes).map_err(|e| format!("Failed to write backup: {e}"))
 }
 
-fn build_backup_zip(
-    snapshot_path: &Path,
-    manifest: &BackupManifest,
-    portable_secrets: Option<&PortableSecrets>,
-) -> Result<Vec<u8>, String> {
+fn build_backup_zip(snapshot_path: &Path, manifest: &BackupManifest) -> Result<Vec<u8>, String> {
     let mut cursor = Cursor::new(Vec::new());
     let mut zip = ZipWriter::new(&mut cursor);
     let options = FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
@@ -390,15 +360,6 @@ fn build_backup_zip(
         fs::read(snapshot_path).map_err(|e| format!("Failed to read database snapshot: {e}"))?;
     zip.write_all(&db_bytes)
         .map_err(|e| format!("Failed to write database snapshot: {e}"))?;
-
-    if let Some(secrets) = portable_secrets {
-        zip.start_file("portable-secrets.json", options)
-            .map_err(|e| format!("Failed to write portable secrets: {e}"))?;
-        let secrets_json = serde_json::to_vec(secrets)
-            .map_err(|e| format!("Failed to serialize portable secrets: {e}"))?;
-        zip.write_all(&secrets_json)
-            .map_err(|e| format!("Failed to write portable secrets: {e}"))?;
-    }
 
     zip.finish()
         .map_err(|e| format!("Failed to finish backup archive: {e}"))?;
@@ -446,10 +407,7 @@ fn write_portable_envelope(
     fs::write(output_path, json).map_err(|e| format!("Failed to write portable backup: {e}"))
 }
 
-fn read_backup_payload(
-    path: &Path,
-    passphrase: Option<&str>,
-) -> Result<(Vec<u8>, Option<PortableSecrets>), String> {
+fn read_backup_payload(path: &Path, passphrase: Option<&str>) -> Result<Vec<u8>, String> {
     match path.extension().and_then(|ext| ext.to_str()) {
         Some(LOCAL_BACKUP_EXT) => {
             read_zip_backup(&fs::read(path).map_err(|e| format!("Failed to read backup: {e}"))?)
@@ -481,7 +439,7 @@ fn read_backup_payload(
     }
 }
 
-fn read_zip_backup(bytes: &[u8]) -> Result<(Vec<u8>, Option<PortableSecrets>), String> {
+fn read_zip_backup(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let mut archive = ZipArchive::new(Cursor::new(bytes))
         .map_err(|e| format!("Failed to open backup archive: {e}"))?;
 
@@ -508,20 +466,9 @@ fn read_zip_backup(bytes: &[u8]) -> Result<(Vec<u8>, Option<PortableSecrets>), S
         return Err("Backup database checksum does not match manifest.".to_string());
     }
 
-    let portable_secrets = match archive.by_name("portable-secrets.json") {
-        Ok(mut file) => {
-            let mut json = String::new();
-            file.read_to_string(&mut json)
-                .map_err(|e| format!("Failed to read portable secrets: {e}"))?;
-            Some(
-                serde_json::from_str(&json)
-                    .map_err(|e| format!("Failed to parse portable secrets: {e}"))?,
-            )
-        }
-        Err(_) => None,
-    };
-
-    Ok((db_bytes, portable_secrets))
+    // Backups from before 1Password may also hold portable-secrets.json.
+    // It is ignored: secrets are restored from 1Password, not from backups.
+    Ok(db_bytes)
 }
 
 fn derive_portable_key(passphrase: &str, salt: &[u8]) -> Result<[u8; 32], String> {
@@ -538,144 +485,6 @@ fn derive_portable_key(passphrase: &str, salt: &[u8]) -> Result<[u8; 32], String
         .hash_password_into(passphrase.as_bytes(), salt, &mut key)
         .map_err(|e| format!("Failed to derive backup key: {e}"))?;
     Ok(key)
-}
-
-fn collect_portable_secrets(conn: &rusqlite::Connection) -> Result<PortableSecrets, String> {
-    Ok(PortableSecrets {
-        api_keys: collect_secret_rows(conn, "api_keys", "id", "encrypted_key", "nonce")?,
-        project_secrets: collect_project_secret_rows(conn)?,
-        developer_credentials: collect_secret_rows(
-            conn,
-            "developer_credentials",
-            "id",
-            "encrypted_secret",
-            "nonce",
-        )?,
-    })
-}
-
-fn collect_secret_rows(
-    conn: &rusqlite::Connection,
-    table: &str,
-    id_col: &str,
-    encrypted_col: &str,
-    nonce_col: &str,
-) -> Result<Vec<PortableSecretRow>, String> {
-    if !table_exists(conn, table)? {
-        return Ok(Vec::new());
-    }
-
-    let sql = format!("SELECT {id_col}, {encrypted_col}, {nonce_col} FROM {table}");
-    let mut stmt = conn
-        .prepare(&sql)
-        .map_err(|e| format!("Failed to read {table}: {e}"))?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        })
-        .map_err(|e| format!("Failed to read {table}: {e}"))?;
-
-    let mut secrets = Vec::new();
-    for row in rows {
-        let (id, encrypted, nonce) = row.map_err(|e| format!("Failed to read {table}: {e}"))?;
-        let plaintext = crypto::decrypt(&nonce, &encrypted)
-            .map_err(|e| format!("Failed to decrypt {table} row {id}: {e}"))?;
-        secrets.push(PortableSecretRow { id, plaintext });
-    }
-    Ok(secrets)
-}
-
-fn collect_project_secret_rows(
-    conn: &rusqlite::Connection,
-) -> Result<Vec<PortableProjectSecretRow>, String> {
-    if !table_exists(conn, "project_secrets")? {
-        return Ok(Vec::new());
-    }
-
-    let mut stmt = conn
-        .prepare("SELECT project_id, name, encrypted_data, nonce FROM project_secrets")
-        .map_err(|e| format!("Failed to read project secrets: {e}"))?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-            ))
-        })
-        .map_err(|e| format!("Failed to read project secrets: {e}"))?;
-
-    let mut secrets = Vec::new();
-    for row in rows {
-        let (project_id, name, encrypted, nonce) =
-            row.map_err(|e| format!("Failed to read project secrets: {e}"))?;
-        let plaintext_json = crypto::decrypt(&nonce, &encrypted)
-            .map_err(|e| format!("Failed to decrypt project secret {project_id}/{name}: {e}"))?;
-        secrets.push(PortableProjectSecretRow {
-            project_id,
-            name,
-            plaintext_json,
-        });
-    }
-    Ok(secrets)
-}
-
-fn apply_portable_secrets(
-    conn: &rusqlite::Connection,
-    secrets: &PortableSecrets,
-) -> Result<(), String> {
-    if table_exists(conn, "api_keys")? {
-        for row in &secrets.api_keys {
-            let (nonce, encrypted) = crypto::encrypt(&row.plaintext)
-                .map_err(|e| format!("Failed to re-encrypt API key {}: {e}", row.id))?;
-            conn.execute(
-                "UPDATE api_keys SET encrypted_key = ?1, nonce = ?2 WHERE id = ?3",
-                params![encrypted, nonce, row.id],
-            )
-            .map_err(|e| format!("Failed to update API key {}: {e}", row.id))?;
-        }
-    }
-
-    if table_exists(conn, "developer_credentials")? {
-        for row in &secrets.developer_credentials {
-            let (nonce, encrypted) = crypto::encrypt(&row.plaintext).map_err(|e| {
-                format!("Failed to re-encrypt developer credential {}: {e}", row.id)
-            })?;
-            conn.execute(
-                "UPDATE developer_credentials SET encrypted_secret = ?1, nonce = ?2 WHERE id = ?3",
-                params![encrypted, nonce, row.id],
-            )
-            .map_err(|e| format!("Failed to update developer credential {}: {e}", row.id))?;
-        }
-    }
-
-    if table_exists(conn, "project_secrets")? {
-        for row in &secrets.project_secrets {
-            let (nonce, encrypted) = crypto::encrypt(&row.plaintext_json).map_err(|e| {
-                format!(
-                    "Failed to re-encrypt project secret {}/{}: {e}",
-                    row.project_id, row.name
-                )
-            })?;
-            conn.execute(
-                "UPDATE project_secrets SET encrypted_data = ?1, nonce = ?2 WHERE project_id = ?3 AND name = ?4",
-                params![encrypted, nonce, row.project_id, row.name],
-            )
-            .map_err(|e| {
-                format!(
-                    "Failed to update project secret {}/{}: {e}",
-                    row.project_id, row.name
-                )
-            })?;
-        }
-    }
-
-    Ok(())
 }
 
 fn verify_db_bytes(bytes: &[u8]) -> Result<(), String> {
@@ -695,17 +504,6 @@ fn verify_db_bytes(bytes: &[u8]) -> Result<(), String> {
             "Restored database failed integrity check: {result}"
         ))
     }
-}
-
-fn table_exists(conn: &rusqlite::Connection, table: &str) -> Result<bool, String> {
-    let exists: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
-            params![table],
-            |row| row.get(0),
-        )
-        .map_err(|e| format!("Failed to inspect database schema: {e}"))?;
-    Ok(exists > 0)
 }
 
 fn backup_info_from_path(

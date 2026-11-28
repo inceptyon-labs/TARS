@@ -53,12 +53,23 @@ static LAST_LOCKED: Mutex<String> = Mutex::new(String::new());
 static AUTH_GATE: Mutex<()> = Mutex::new(());
 
 /// Replace each known secret (4+ chars) in `text` with `<redacted>`.
+///
+/// A multi-line secret is also redacted line by line, so an error that
+/// quotes only part of it is still covered.
 pub fn redact(text: &str, secrets: &[String]) -> String {
-    let mut sorted: Vec<&String> = secrets.iter().filter(|s| s.len() >= 4).collect();
-    sorted.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    let mut pieces: Vec<&str> = Vec::new();
+    for s in secrets {
+        pieces.push(s.as_str());
+        if s.contains('\n') {
+            pieces.extend(s.lines().map(str::trim));
+        }
+    }
+    pieces.retain(|s| s.len() >= 4);
+    pieces.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    pieces.dedup();
     let mut out = text.to_string();
-    for s in sorted {
-        out = out.replace(s.as_str(), "<redacted>");
+    for s in pieces {
+        out = out.replace(s, "<redacted>");
     }
     out
 }
@@ -269,10 +280,15 @@ impl Op {
             }
         }
         if !out.success {
-            if matches!(out.error, OpError::Locked(_)) {
-                return Err(out.error);
-            }
-            if found.is_empty() && !out.stderr.contains("unable to process") {
+            // Tolerate only "isn't an item" errors; anything else (network,
+            // permissions, rate limit) means the rest is unknown, not missing.
+            let only_missing = out
+                .stderr
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .all(|l| l.contains("isn't an item"));
+            if !only_missing {
                 return Err(out.error);
             }
         }
@@ -390,6 +406,26 @@ impl Op {
         parse_meta(&out.stdout)
     }
 
+    /// Rename an item. A title is not secret, so it can go in argv.
+    pub fn set_title(&self, id: &str, title: &str) -> Result<(), OpError> {
+        let title_arg = format!("--title={title}");
+        self.run(
+            &[
+                "item",
+                "edit",
+                id,
+                "--vault",
+                &self.vault,
+                &title_arg,
+                "--format",
+                "json",
+            ],
+            None,
+            &[],
+        )
+        .map(|_| ())
+    }
+
     /// Move an item to the Archive (recoverable).
     pub fn archive_item(&self, id: &str) -> Result<(), OpError> {
         self.run(
@@ -498,13 +534,14 @@ fn spawn_error(e: &std::io::Error) -> OpError {
 /// Turn op's stderr into an error: first meaningful line, timestamp prefix
 /// removed, secrets redacted, bounded length.
 fn classify(stderr: &str, secrets: &[String]) -> OpError {
-    let line = stderr
+    // Redact before picking a line: a multi-line secret only matches whole.
+    let redacted = redact(stderr, secrets);
+    let line = redacted
         .lines()
         .map(str::trim)
         .find(|l| !l.is_empty())
         .unwrap_or("op failed with no message");
-    let line = strip_log_prefix(line);
-    let mut message = redact(line, secrets);
+    let mut message = strip_log_prefix(line).to_string();
     if message.chars().count() > 300 {
         message = message.chars().take(300).collect::<String>() + "…";
     }
@@ -688,6 +725,16 @@ mod tests {
     }
 
     #[test]
+    fn multiline_secret_is_redacted_even_when_split() {
+        let pem = "-----BEGIN KEY-----\nMIIEabcdefgh\n-----END KEY-----".to_string();
+        let e = classify(
+            "[ERROR] 2026/11/27 21:36:01 bad value MIIEabcdefgh\n-----END KEY-----\n",
+            &[pem],
+        );
+        assert_eq!(e, OpError::Failed("bad value <redacted>".to_string()));
+    }
+
+    #[test]
     fn classify_strips_prefix_and_redacts() {
         let e = classify(
             "[ERROR] 2026/11/27 21:36:01 \"sk-secret-1\" isn't an item in the \"Dev\" vault\n",
@@ -788,6 +835,22 @@ exit 1"#,
             .unwrap();
         assert_eq!(found.len(), 2);
         assert_eq!(missing, vec!["zz".to_string()]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn items_meta_propagates_other_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let op = fake_op(
+            dir.path(),
+            r#"cat >/dev/null
+printf '{"id":"a1","title":"A"}\n'
+echo '[ERROR] 2026/01/01 00:00:00 network error: connection reset' >&2
+exit 1"#,
+        );
+        assert!(op
+            .items_meta(&["a1".to_string(), "b2".to_string()])
+            .is_err());
     }
 
     #[cfg(unix)]

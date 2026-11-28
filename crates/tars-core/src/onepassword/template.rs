@@ -13,12 +13,18 @@ pub struct OpRef {
     pub item: String,
     pub section: Option<String>,
     pub field: String,
+    /// `attribute=otp` etc., without the `?`. Kept so a rebuilt reference
+    /// means the same thing.
+    pub query: Option<String>,
 }
 
 impl OpRef {
     pub fn parse(s: &str) -> Option<Self> {
         let rest = s.trim().strip_prefix("op://")?;
-        let rest = rest.split('?').next().unwrap_or(rest);
+        let (rest, query) = match rest.split_once('?') {
+            Some((r, q)) => (r, Some(q.to_string())),
+            None => (rest, None),
+        };
         let parts: Vec<&str> = rest.split('/').collect();
         let (vault, item, section, field) = match parts.as_slice() {
             [v, i, f] => (*v, *i, None, *f),
@@ -33,6 +39,7 @@ impl OpRef {
             item: item.to_string(),
             section,
             field: field.to_string(),
+            query: query.filter(|q| !q.is_empty()),
         })
     }
 
@@ -47,7 +54,11 @@ impl OpRef {
 
 impl std::fmt::Display for OpRef {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "op://{}/{}/{}", self.vault, self.item, self.path())
+        write!(f, "op://{}/{}/{}", self.vault, self.item, self.path())?;
+        if let Some(q) = &self.query {
+            write!(f, "?{q}")?;
+        }
+        Ok(())
     }
 }
 
@@ -294,6 +305,7 @@ CLOUDFLARE_INCLUDE_PROCESS_ENV=true\n";
         assert!(OpRef::parse("https://x").is_none());
         let r = OpRef::parse("op://Dev/i/s/f?attribute=otp").unwrap();
         assert_eq!(r.path(), "s/f");
+        assert_eq!(r.to_string(), "op://Dev/i/s/f?attribute=otp");
     }
 
     #[test]

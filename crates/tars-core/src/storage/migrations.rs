@@ -4,7 +4,7 @@ use rusqlite::Connection;
 
 use super::db::DatabaseError;
 
-const CURRENT_VERSION: i32 = 12;
+const CURRENT_VERSION: i32 = 13;
 
 /// Run all pending migrations
 ///
@@ -59,6 +59,10 @@ pub fn run_migrations(conn: &Connection) -> Result<(), DatabaseError> {
 
     if version < 12 {
         migrate_v12(conn)?;
+    }
+
+    if version < 13 {
+        migrate_v13(conn)?;
     }
 
     conn.pragma_update(None, "user_version", CURRENT_VERSION)?;
@@ -201,8 +205,9 @@ fn migrate_v4(conn: &Connection) -> Result<(), DatabaseError> {
 
         for (project_id, key_name, old_encrypted, old_nonce, created, updated) in rows {
             // Decrypt old value
-            let old_value = crate::crypto::decrypt(&old_nonce, &old_encrypted)
-                .map_err(|e| DatabaseError::Migration(format!("v4: decrypt failed: {e}")))?;
+            let old_value =
+                crate::secrets_migration::legacy_crypto::decrypt(&old_nonce, &old_encrypted)
+                    .map_err(|e| DatabaseError::Migration(format!("v4: decrypt failed: {e}")))?;
 
             // Re-encrypt as JSON blob with key field
             let json = serde_json::json!({
@@ -212,8 +217,9 @@ fn migrate_v4(conn: &Connection) -> Result<(), DatabaseError> {
             })
             .to_string();
 
-            let (new_nonce, new_encrypted) = crate::crypto::encrypt(&json)
-                .map_err(|e| DatabaseError::Migration(format!("v4: encrypt failed: {e}")))?;
+            let (new_nonce, new_encrypted) =
+                crate::secrets_migration::legacy_crypto::encrypt(&json)
+                    .map_err(|e| DatabaseError::Migration(format!("v4: encrypt failed: {e}")))?;
 
             conn.execute(
                 r"INSERT INTO project_secrets (project_id, name, encrypted_data, nonce, created_at, updated_at)
@@ -508,6 +514,44 @@ fn migrate_v12(conn: &Connection) -> Result<(), DatabaseError> {
             [],
         )?;
     }
+    Ok(())
+}
+
+fn add_column_if_missing(
+    conn: &Connection,
+    table: &str,
+    column: &str,
+    decl: &str,
+) -> Result<(), DatabaseError> {
+    let exists = conn
+        .prepare(&format!("PRAGMA table_info({table})"))?
+        .query_map([], |row| row.get::<_, String>(1))?
+        .filter_map(Result::ok)
+        .any(|name| name == column);
+    if !exists {
+        conn.execute(
+            &format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"),
+            [],
+        )?;
+    }
+    Ok(())
+}
+
+fn migrate_v13(conn: &Connection) -> Result<(), DatabaseError> {
+    // 1Password becomes the secret store. Each secret table records the item
+    // that holds its value; the ciphertext columns stay until the one-time
+    // move clears them (to '', since they are NOT NULL). api_keys rows become
+    // per-item validation state, keyed by op_item_id.
+    add_column_if_missing(conn, "api_keys", "op_item_id", "TEXT")?;
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_api_keys_op_item ON api_keys(op_item_id)",
+        [],
+    )?;
+    add_column_if_missing(conn, "project_secrets", "op_item_id", "TEXT")?;
+    add_column_if_missing(conn, "project_secrets", "op_section_id", "TEXT")?;
+    add_column_if_missing(conn, "project_secrets", "op_field", "TEXT")?;
+    add_column_if_missing(conn, "developer_credentials", "op_item_id", "TEXT")?;
+    add_column_if_missing(conn, "developer_credentials", "op_kind", "TEXT")?;
     Ok(())
 }
 
