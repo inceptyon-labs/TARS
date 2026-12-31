@@ -238,21 +238,10 @@ RELEASE_NOTES="## Downloads
 |----------|------|-------|
 | **macOS (Apple Silicon)** | \`TARS_*_aarch64.dmg\` | M1/M2/M3/M4 Macs |
 | **macOS (Intel)** | \`TARS_*_x64.dmg\` | Intel-based Macs |
-| **Linux (Debian/Ubuntu)** | \`TARS_*_amd64.deb\` | \`sudo dpkg -i <file>\` |
-| **Linux (Universal)** | \`TARS_*_amd64.AppImage\` | Make executable, then run |
-| **Linux (Fedora/RHEL)** | \`TARS_*_x86_64.rpm\` | \`sudo rpm -i <file>\` |
-| **Windows** | \`TARS_*_x64.exe\` | Windows 10/11 (64-bit) |
 
 ## Installation
 
 **macOS**: Download DMG, open it, drag TARS to Applications
-
-**Linux**: Download your preferred format and install:
-- \`.deb\`: \`sudo dpkg -i TARS_*.deb\`
-- \`.rpm\`: \`sudo rpm -i TARS_*.rpm\`
-- \`.AppImage\`: \`chmod +x TARS_*.AppImage && ./TARS_*.AppImage\`
-
-**Windows**: Download and run the .exe installer
 
 ---
 *Built on $(date '+%Y-%m-%d')*"
