@@ -465,5 +465,5 @@ MIT License - see [LICENSE](LICENSE) for details.
 ---
 
 <p align="center">
-  <sub>Built with Tauri, React, and Rust</sub>
+  <sub>Made by <a href="https://inceptyon.io">Inceptyon Labs</a>. Built with Tauri, React, and Rust</sub>
 </p>
